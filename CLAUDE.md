@@ -3,8 +3,8 @@
 Hubitat Elevation driver for the Shelly Plug US Gen4 (S4PL-00116US) in Zigbee mode, shipped as a
 Hubitat Package Manager package (`packageManifest.json`). It replaces the Shelly 1PM Gen 4 driver on
 this plug: it scales readings with the plug's own multiplier/divisor attributes and reads every
-attribute of a bundled report. The plugs it was written for run space heaters: treat anything that
-switches the relay as safety relevant.
+attribute of a bundled report. Treat anything that switches the relay or changes a
+protection limit as safety relevant: only a changed preference may write a setting to the plug.
 
 Maintainer-only notes (the live hub, deployment, publishing) live in a git-ignored `CLAUDE.local.md`,
 which Claude Code loads next to this file. Nothing in this repo needs a hub or a plug.
@@ -40,6 +40,7 @@ python3 tests/check_package.py      # manifest vs driver (version, name, namespa
 tests/groovy/run.sh                 # @Field check, then the driver vs a stubbed hub (docker, groovy:4-alpine),
                                     # then tests/groovy/hub_compile.sh (Groovy 2.4, the hub's compiler;
                                     # HUB_COMPILE=skip leaves it to the CI job hub-compile)
+python3 tests/mutation/test_runner.py   # the mutation runner itself, with a fake docker
 ```
 
 Nothing touches a hub or a plug.
@@ -54,10 +55,10 @@ classes the driver imports are stubbed under `tests/groovy/stubs/` (also on the 
 refuses. `hub_compile.sh` fails unless each is refused with its `// expect:` message. Add one whenever
 the hub compile catches a new construct.
 
-Optional, not in CI (about a minute): `tests/mutation/run.sh` breaks one guarded behaviour per mutant
+Not in CI (over ten minutes, run it before a release): `tests/mutation/run.sh` breaks one guarded behaviour per mutant
 (bundled reports, plug units, relay in configure, signed power, raw thresholds, migration, health,
 digital/physical, fallback units, firmware re-read, identify, plug settings and RPC judging, LED settings, Wi-Fi setup, trips,
-power factor). The unmutated `base` must pass and every mutant must fail. Anchors are exact strings; re-anchor a mutant when the code under it changes.
+power factor). The unmutated `base` must pass and every mutant must fail a check; a container or compiler failure is reported apart and fails the run (exit 4, `tests/mutation/judge.py`). Anchors are exact strings; re-anchor a mutant when the code under it changes.
 
 ## Branches and PRs
 
