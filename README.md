@@ -174,10 +174,10 @@ every few minutes keeps the plug on for as long as the rule runs.
 | `lightLevel` | | `dark`, `twilight` or `bright`, from the plug's light sensor (firmware 2.0.1 and later). |
 | `powerOnState` | | What the plug does after a power cut, as last read from the plug or accepted by it. |
 | `lastSettingsWrite` | | The outcome of the last plug setting or radio command sent (see [Plug settings](#plug-settings)). |
-| `bluetooth` | | `on` or `off`, once a setBluetooth command has been accepted. Configure clears it, since a reset plug forgets the setting. |
+| `bluetooth` | | `on` or `off`: the last setBluetooth the plug accepted, not a reading of its radio. Configure clears it, since a reset plug forgets the setting. |
 | `wifiStatus` | | The plug's Wi-Fi as the plug reports it, for example `connecting` or `got ip`. |
 | `wifiIp` | | The plug's Wi-Fi address, or `none` while it has none. |
-| `wifiNetwork` | | The Wi-Fi network the plug is set to join, or `none`. |
+| `wifiNetwork` | | The Wi-Fi network the plug is set to join, or `none`, as last read from the plug. |
 | `powerFactor` | | Only on firmware that offers it. 2.0.1 does not. |
 
 ## Commands
@@ -185,18 +185,22 @@ every few minutes keeps the plug on for as long as the rule runs.
 Besides on, off, refresh and configure:
 
 - **identify** blinks the plug's LED for a few seconds (10 by default) so you can find it.
-- **setBluetooth** turns the plug's Bluetooth on or off, together with Shelly's RPC over Bluetooth, which
-  is what the Shelly app uses: in Zigbee mode it reaches the plug only that way, for example to give it
-  Wi-Fi so it can update its firmware. The outcome shows in `lastSettingsWrite` and `bluetooth`.
+- **setBluetooth** takes `on` or `off` and switches the plug's Bluetooth setting together with Shelly's RPC
+  over Bluetooth. Shelly does not say whether the radio itself goes silent on `off`. The outcome shows in
+  `lastSettingsWrite` and `bluetooth`.
 - **setWifi** gives the plug a Wi-Fi network: type the network name and its password (leave the password
-  empty for an open network). The plug needs Wi-Fi to update its firmware, in Zigbee mode too. The
-  password goes to the plug only. The driver does not log it or keep it. Each of the three writes has
-  30 seconds to be acknowledged. The outcome shows in `lastSettingsWrite`, then `wifiStatus` and `wifiIp`
-  show whether the plug joined.
+  empty for an open network). Capital letters count in both. The plug needs Wi-Fi to update its firmware,
+  in Zigbee mode too. The password goes to the plug only. The driver does not log it or save it. It sends
+  the network in four steps and waits for the plug to acknowledge each one. Then it reads the plug's Wi-Fi
+  back. `lastSettingsWrite` reports success only when the plug is on the network you typed with a new
+  address. Otherwise it says "not verified" and why.
 - **wifiOff** turns the plug's Wi-Fi off again, for example after a firmware update.
-- **wifiOn** turns it back on with the network the plug has saved, so there is nothing to type. A plug that
-  never had a network needs setWifi. Like every command here, it only reaches a plug that is on Zigbee. For
-  both, the outcome shows in `lastSettingsWrite`, then `wifiStatus` and `wifiIp` show the change.
+- **wifiOn** turns it back on without typing anything, for a plug that has joined a network before. Shelly
+  does not document whether the plug keeps the password. If it does not join, use setWifi.
+
+The Wi-Fi commands concern the plug's first Wi-Fi network only, not the second one Shelly's app offers. One
+runs at a time: while one is under way, the next is refused and says so. After each of them `wifiStatus` and
+`wifiIp` show what the plug reports. Every command here reaches a plug only while it is on Zigbee.
 
 None of them touches the relay.
 
@@ -207,6 +211,9 @@ a network with **setWifi** (or with the Shelly app over Bluetooth), wait until `
 then update it from the Shelly app or from the plug's own web page at that address. The update restarts
 the plug, and it comes back as set under power-on state (see [Plug settings](#plug-settings)). Press
 Refresh afterwards: the driver sees the new firmware and reads the plug's units again.
+
+Some plugs need two rounds, first to 2.0.3 and then to 2.2.2. If the second one is refused, wait a few
+minutes and try again.
 
 Wi-Fi can stay on. One plug in testing, on firmware 2.0.1, kept dropping off Zigbee while its Wi-Fi was on.
 If yours does that, run **wifiOff**, and **wifiOn** when the next update is due.
@@ -223,22 +230,27 @@ plug turns itself off:
 - while its recent current was at least 90% of the current limit (15 A unless you set one), or
 - while the mains, as the plug last reported it, was within 2% of the voltage limit you set.
 
-The recent load is taken from the plug's power (or current) readings since it was last switched on: the
-0 W it reports once or twice after cutting the load does not hide what it carried, and an earlier cycle's
-load does not count. A steady heater reports its load once, and that report can arrive just before the
+The recent load is taken from the plug's power (or current) readings since it was last switched on. The
+0 W it reports once or twice after cutting the load does not hide what it carried, and readings from before
+the last switch-off do not count. A steady load is reported once, and that report can arrive right before the
 switch-on it belongs to. The newest reading of the current reporting period counts then. A rule can watch
 `tripCount` and stop switching the plug back on.
 
-Pressing the plug's button on and off is not a trip, and neither is the auto-off timer: an off that
-arrives when the timer is due, a few seconds either way, is logged as the timer. The driver takes the
-timer to start at the latest switch-on it saw (the plug restarts it on every on, a repeated one included)
-with the delay the plug had accepted at that moment. A timer set outside the driver (in the Shelly app,
-say) is unknown to it, so its off under a heavy load can count as a trip. Configure keeps the limits and
-the delay the plug confirmed. A plug that was factory reset is back at its defaults, so save the settings
-again after one.
+The auto-off timer is not a trip: an off that arrives when the timer is due, a few seconds either way, is
+logged as the timer. If the load was near one of the limits above at that moment, the two look the same. The
+driver counts a trip then, and `lastTrip` says that it may have been the timer. The timer starts at the
+latest switch-on the driver saw (the plug restarts it on every on, a repeated one included) and runs for the
+delay the plug had accepted by then. The driver does not know a timer set elsewhere, in the Shelly app for
+example.
 
-One plug in testing ran a heater that drew about 2,000 W. It tripped two seconds after every `on`, every
-ten minutes, for hours. If you see trips, the load is too big for the plug.
+An off that fits none of this is reported as `physical` and not counted. It is often the button, but the
+plug does not say so.
+
+Configure keeps the limits and the delay the plug confirmed. A factory reset puts the plug back at its
+defaults without telling the driver, so set your values again after one (see [Plug settings](#plug-settings)).
+
+One plug in testing had a load of about 2,000 W. It tripped two seconds after every `on`, every ten
+minutes, for hours. If you see trips, the load is too big for the plug.
 
 ## Plug settings
 
@@ -278,7 +290,7 @@ it that way. An unreadable answer changes nothing. The other plug settings are n
 ## Reporting
 
 Configure asks the plug to report at most every 10 seconds and at least every "Longest time between
-reports". It also asks for a report whenever a reading moves by:
+reports". It also asks for a report whenever a reading changes by:
 
 | Reading | Change |
 |---|---|
@@ -291,18 +303,22 @@ reports". It also asks for a report whenever a reading moves by:
 The switch reports right away when it changes. The thresholds are converted into the plug's own units
 before they are sent, so they mean the same thing on every firmware.
 
-If the plug still answers but has sent no report for as long as the health check allows (below), the
-driver sets reporting up again by itself, at most once every 6 hours. This never switches the relay.
+If the plug still answers but one of these readings has not arrived for as long as the health check allows
+(below), the driver sets up the reporting of that reading again, at most once every 6 hours for each. This
+never switches the relay.
 
 ## Health check
 
-Every 15 minutes the driver checks when it last heard from the plug. After three silent reporting
-periods plus a minute (31 minutes with the default 600 s) it asks the plug for its switch state. An idle
-plug can stay quiet that long while still reachable, so the driver asks up to three times, a minute
-apart, and only three unanswered questions in a row set `healthStatus` to `offline`. The next message from the plug sets it back to `online`.
+Every 15 minutes the driver checks when the plug last sent a reading or an answer. Zigbee housekeeping
+traffic does not count, because a plug can still send it while it ignores the hub's requests. After three
+silent reporting periods plus a minute (31 minutes with the default 600 s) the driver asks for the switch
+state. An idle plug can stay quiet that long while still reachable, so it asks up to three times, a minute
+apart. Only three unanswered questions in a row set `healthStatus` to `offline`. The next reading or answer
+sets it back to `online`.
 
 A plug that answers nothing after Configure, or after the first Save Preferences, gets those three questions
 right away and shows as `offline` after about three minutes. The log then says once that it does not answer.
+Settings you save in the meantime wait, and go out when the plug answers.
 
 ## Units
 

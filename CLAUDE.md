@@ -3,8 +3,8 @@
 Hubitat Elevation driver for the Shelly Plug US Gen4 (S4PL-00116US) in Zigbee mode, shipped as a
 Hubitat Package Manager package (`packageManifest.json`). It replaces the Shelly 1PM Gen 4 driver on
 this plug: it scales readings with the plug's own multiplier/divisor attributes and reads every
-attribute of a bundled report. The plugs it was written for run space heaters: treat anything that
-switches the relay as safety relevant.
+attribute of a bundled report. Treat anything that switches the relay or changes a
+protection limit as safety relevant: only a changed preference may write a setting to the plug.
 
 Maintainer-only notes (the live hub, deployment, publishing) live in a git-ignored `CLAUDE.local.md`,
 which Claude Code loads next to this file. Nothing in this repo needs a hub or a plug.

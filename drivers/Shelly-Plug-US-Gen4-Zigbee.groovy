@@ -9,17 +9,17 @@
  * (0x0400/0x0401); the Metering cluster (0x0702) publishes them for energy (0x0301/0x0302). Configure
  * reads them and every reading is scaled with them, the way Zigbee2MQTT's electricityMeter() does. The
  * units vary by firmware: on 020000FF power arrives in W and current in mA, while a driver that divides
- * both by 100 shows a 1 kW heater as 10 W. When the plug does not answer for a pair, the driver uses the
+ * both by 100 shows a 1 kW load as 10 W. When the plug does not answer for a pair, the driver uses the
  * units measured on firmware 020000FF (FALLBACK below) and logs a warning.
  *
  * The plug bundles several attributes into one report (current and power together, for example), so
  * every attribute of a report is handled, not only the first.
  *
- * Configure never switches the relay. These plugs run space heaters, and the hub's Generic Zigbee
+ * Configure never switches the relay: what is plugged in must not start by itself. The hub's Generic Zigbee
  * Outlet tests the relay with an off/on cycle while configuring.
  *
  * Shelly's RPC channel over Zigbee (cluster 0xFC01) is used only to write optional settings (power, current
- * and voltage limits, auto-off timer, power-on state, Bluetooth, Wi-Fi off); readings never depend on it,
+ * and voltage limits, auto-off timer, power-on state, LED, Bluetooth, Wi-Fi on and off); readings never depend on it,
  * because Hubitat cuts its replies short.
  * Shelly's Wi-Fi setup cluster (0xFC02) gives the plug a network, which its firmware updates need.
  *
@@ -90,14 +90,21 @@
  * 1.5.4  2026-12-29  A plug that answers nothing after Configure gets one warning with what to do about the pairing,
  *                    not one per reading about its units, and counts as offline after about 3 minutes; its setup runs
  *                    by itself once it answers. New command wifiOn: Wi-Fi back on with the network the plug has saved
- *                    (WOR-1749)
+ *                    (WOR-1749). Never released on its own: part of 1.6.0
+ * 1.6.0  2026-12-29  Only a changed preference writes to the plug; Configure, Refresh, radio commands and recovery never
+ *                    do, and powerLimitWatts has no default any more. A lower cutoff needs a fresh reading of the
+ *                    current switch-on, in the plug's present units. Settings outcomes tell not sent, partly sent,
+ *                    unconfirmed, refused, accepted and restart required apart. Only readings and answers count for
+ *                    health, and only quiet readings get their reporting set up again. setWifi verifies the network
+ *                    and the new address, and Wi-Fi commands never overlap. An off at the timer's due time under a
+ *                    heavy load counts as a trip. Runs single threaded (platform 2.2.9)
  */
 
 import groovy.json.JsonOutput
 import groovy.transform.Field
 import hubitat.zigbee.zcl.DataType
 
-static String driverVersion() { "1.5.4" }
+static String driverVersion() { "1.6.0" }
 
 metadata {
     definition(
@@ -159,7 +166,7 @@ metadata {
         input name: "currentAdjustPct", type: "decimal", title: "Current adjustment (%)", defaultValue: 0
         input name: "frequencyOffsetHz", type: "decimal", title: "AC frequency offset (Hz)", defaultValue: 0
         input name: "powerOnState", type: "enum", title: "After a power cut, the plug turns",
-              options: ["keep": "Keep the plug's own setting", "off": "Off", "on": "On (a heater comes back on by itself)", "previous": "Back to how it was"],
+              options: ["keep": "Keep the plug's own setting", "off": "Off", "on": "On (the load comes back on by itself)", "previous": "Back to how it was"],
               defaultValue: "keep"
         input name: "powerLimitWatts", type: "number", title: "Switch off above (W)", range: "100..1800",
               description: "The plug switches itself OFF when the load draws more than this. Leave empty to keep the plug's own setting; 1800 W (resistive load) is the plug's rated maximum."
@@ -613,7 +620,7 @@ private void notAnswering() {
         return
     }
     state.setupMissed = true
-    logWarn "the plug does not answer, so it has most likely dropped off the Zigbee network. Turn its Bluetooth off and pair it again in strict Zigbee 3.0 mode (the driver's README has the steps). Its setup continues by itself once it answers"
+    logWarn "the plug does not answer, so it has most likely dropped off the Zigbee network. Pair it again close to the hub: start Zigbee pairing in Hubitat, then press the plug's button three times (the driver's README has the steps). Its setup continues by itself once it answers"
     startPings()
 }
 
@@ -1830,8 +1837,8 @@ private String voltsTrip() {
  * The load the plug carried into the off, from its power readings since it was switched on (state.watts, newest
  * first; an earlier cycle's load is not this one's). A protection trip reports the cut, 0 W once or more, moments
  * before the off: within the grace time a reading that drops to under half the load before it is that cut, so the
- * load before it stands. An older reading stands as it is: a heater that fell to 50 W minutes ago is judged at
- * 50 W, whatever it drew before. The plug reports power on a change, so a steady heater reports once per cycle,
+ * load before it stands. An older reading stands as it is: a load that fell to 50 W minutes ago is judged at
+ * 50 W, whatever it drew before. The plug reports power on a change, so a steady load reports once per cycle,
  * and that one report can be parsed before the on report it came with, or the on report can be lost and the on
  * stamped later: the newest reading of the current reporting period taken before the on starts the cycle off,
  * as long as the on itself is that recent (the review of 1.4.5). A reading older than a reporting period is no
