@@ -43,7 +43,7 @@ This driver switches a relay that may run a heater. Read this before you rely on
 ## Requirements
 
 - A Hubitat Elevation hub on platform 2.3.0 or later.
-- A Shelly Plug US Gen4 switched to Zigbee mode and paired with the hub.
+- A Shelly Plug US Gen4 on its Zigbee firmware (see [Pair a new plug](#pair-a-new-plug)).
 
 ## Install
 
@@ -62,13 +62,51 @@ https://raw.githubusercontent.com/chsbusch-dot/hubitat-shelly-gen4-zigbee/main/d
 
 ## Set up a plug
 
-**Zigbee mode.** A plug out of the box is in Wi-Fi mode. In the Shelly app, or on the plug's own web
-page, open its settings, find Zigbee and enable it. The plug then looks for a network: open Devices, Add
-device, Zigbee on the hub, and it joins. If it does not, start the search again from the same Zigbee page
-while the hub is still looking, but not once the hub shows the plug: a plug told to search while it is
-joined leaves the network. One plug in testing only held its Zigbee link with Wi-Fi off, so run
-**wifiOff** (or turn Wi-Fi off in the app) once the plug is paired, unless you need Wi-Fi for a firmware
-update.
+### Pair a new plug
+
+The plug ships with Shelly's Matter firmware. Zigbee is a separate firmware that you switch to on the
+plug, and pairing is where most of the trouble starts. The order below follows a
+[write-up by lawsonad](https://community.hubitat.com/t/168431): the first plug took two hours, the second
+one, done this way, five minutes.
+
+1. Install this driver on the hub first (see [Install](#install)).
+2. Leave the plug on its Matter firmware and add it to your Wi-Fi with the Shelly app. Then open the
+   plug's own web page at its IP address. Do this now: on the Zigbee firmware the plug no longer offers a
+   Wi-Fi access point of its own.
+3. Update the firmware to the newest stable release, then check for updates once more. Some plugs need two
+   rounds, first to 2.0.3 and then to 2.2.2.
+4. Switch the plug to its Zigbee firmware on the same web page.
+5. Turn Bluetooth off.
+6. Restart the plug and give it about five minutes before you unplug it. Check that it still runs the
+   Zigbee firmware, with Zigbee on and Bluetooth off. A plug unplugged soon after the switch went back to
+   Matter.
+7. Clear the Zigbee configuration on the web page, then unplug the plug.
+8. On the hub, start Zigbee pairing in strict Zigbee 3.0 mode.
+9. Plug the plug back in, close to the hub. It shows up as a new device and gets this driver.
+
+Steps 5 and 8 were changed together, so nobody knows yet whether both are needed. Owners of other Shelly
+Gen4 devices also report that Zigbee became stable once Bluetooth was off, while some run both without
+trouble. Turn it off for pairing. You can try it again later with **setBluetooth**.
+
+**Check that it worked.** `healthStatus` can say `online` for a while after a plug has dropped off, so look
+at these instead:
+
+- `voltage` shows a reading near 120 V.
+- Pressing the button on the plug changes `switch` in Hubitat.
+- The plug's web page says `joined`.
+
+### If it does not pair, or goes quiet
+
+| What you see | What to do |
+|---|---|
+| The log says "the plug does not answer" | The plug has most likely dropped off the Zigbee network. Repeat steps 5 to 9. When the plug answers again, the driver finishes its setup by itself. |
+| The plug flashes slow purple, or its web page says `steering` | It is looking for a network. Start pairing on the hub again. If the hub already shows the plug with fresh readings, leave it alone: a plug told to search while it is joined leaves the network. |
+| The hub stays at "Found a Zigbee device, initializing" | Stop pairing and repeat steps 5 to 9. |
+| The device is called "Device" and has no states | Set its Type to *Shelly Plug US Gen4 (Zigbee)*, click Save Device, then Configure. If the log then says that the plug does not answer, repeat steps 5 to 9. |
+| The plug is on Zigbee but off Wi-Fi | No factory reset needed. Run **wifiOn** on the device page, or **setWifi** for a new network. |
+| The plug is on neither Zigbee nor Wi-Fi | Factory reset it, switch it back to the Matter firmware and start at step 2. |
+
+### After pairing
 
 **A plug you pair from now on** gets this driver on its own: the fingerprint matches manufacturer
 `Shelly`, model `Plug US`. The hub runs Configure after pairing.
@@ -79,7 +117,9 @@ update.
 2. Click Configure. The relay stays as it is.
 3. Wait about half a minute and open the logs. With descriptionText logging on you should see a line
    like `power units from the plug: x1/1` for each reading. A warning that says the plug "has not
-   reported its units" means the driver is using its built-in defaults (see [Units](#units)).
+   reported its units" means the driver is using its built-in defaults (see [Units](#units)). A warning
+   that says it "does not answer" is about the Zigbee link (see
+   [If it does not pair, or goes quiet](#if-it-does-not-pair-or-goes-quiet)).
 
 If you had used the 1PM driver's calibration settings to correct the units (a power calibration of
 9900%, for example), the driver removes them during Configure and logs a warning that names each one.
@@ -151,9 +191,10 @@ Besides on, off, refresh and configure:
   password goes to the plug only; the driver does not log it or keep it. Each of the three writes has
   30 seconds to be acknowledged. The outcome shows in `lastSettingsWrite`, then `wifiStatus` and `wifiIp`
   show whether the plug joined.
-- **wifiOff** turns the plug's Wi-Fi off again, for example after a firmware update. The plug keeps the
-  network name and password, so a later setWifi with the same values turns it back on. The outcome shows in
-  `lastSettingsWrite`, then `wifiStatus` and `wifiIp` show the change.
+- **wifiOff** turns the plug's Wi-Fi off again, for example after a firmware update.
+- **wifiOn** turns it back on with the network the plug has saved, so there is nothing to type. A plug that
+  never had a network needs setWifi. Like every command here, it only reaches a plug that is on Zigbee. For
+  both, the outcome shows in `lastSettingsWrite`, then `wifiStatus` and `wifiIp` show the change.
 
 None of them touches the relay.
 
@@ -163,8 +204,10 @@ The plug fetches firmware over Wi-Fi, also in Zigbee mode; Hubitat cannot update
 a network with **setWifi** (or with the Shelly app over Bluetooth), wait until `wifiIp` shows an address,
 then update it from the Shelly app or from the plug's own web page at that address. The update restarts
 the plug, and it comes back as set under power-on state (see [Plug settings](#plug-settings)). Press
-Refresh afterwards: the driver sees the new firmware and reads the plug's units again. Run **wifiOff** when
-the plug does not need Wi-Fi any more: one plug in testing kept dropping off Zigbee while its Wi-Fi was on.
+Refresh afterwards: the driver sees the new firmware and reads the plug's units again.
+
+Wi-Fi can stay on. One plug in testing, on firmware 2.0.1, kept dropping off Zigbee while its Wi-Fi was on.
+If yours does that, run **wifiOff**, and **wifiOn** when the next update is due.
 
 ## Trips
 
@@ -243,6 +286,9 @@ periods plus a minute (31 minutes with the default 600 s) it asks the plug for i
 plug can stay quiet that long while still reachable, so the driver asks up to three times, a minute
 apart, and only three unanswered questions in a row set `healthStatus` to `offline`. The next message from the plug sets it back to `online`.
 
+A plug that answers nothing after Configure, or after the first Save Preferences, gets those three questions
+right away and shows as `offline` after about three minutes. The log then says once that it does not answer.
+
 ## Units
 
 On Configure the driver reads the plug's multiplier and divisor for voltage, current, power and
@@ -256,8 +302,9 @@ The plugs tested so far report these units:
 | 2.0.0, 1490-1852-020000FF | 0.01 V | 1 mA | 1 W | 0.01 Hz | 1 mWh |
 | 2.0.1, 1490-1852-020001FF | 0.01 V | 1 mA | 1 W | 0.01 Hz | 1 mWh |
 | 2.2.0-beta1, 1490-1852-02020021 | 0.01 V | 1 mA | 1 W | 0.01 Hz | 1 mWh |
+| 2.2.2, 1490-1852-020202FF | 0.01 V | 1 mA | 1 W | 0.01 Hz | 1 mWh |
 
-If the plug does not answer for one of them, the driver uses the same units and logs a warning that
+If the plug answers but leaves one of them out, the driver uses the same units and logs a warning that
 names the missing attributes:
 
 | Reading | Default unit |
@@ -290,7 +337,8 @@ lines from Configure.
 The Zigbee attribute map and the way messages are parsed follow the
 [Shelly 1PM Gen 4 Zigbee Driver](https://github.com/joaomf/hubitat) by joaomf and kkossev (Apache
 License 2.0). Zigbee2MQTT's definition for the S4PL-00116US showed which clusters the plug uses and that
-its units should be read from the device.
+its units should be read from the device. The pairing steps are based on
+[lawsonad's write-up](https://community.hubitat.com/t/168431) in the Hubitat community.
 
 ## License
 
