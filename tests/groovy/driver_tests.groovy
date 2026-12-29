@@ -53,6 +53,9 @@ def newDriver = { Map prefs = [:] ->
     d.run()
     d.metadataRecord.inputs.each { if (it.defaultValue != null) d.settings[it.name as String] = it.defaultValue }
     d.settings.putAll(prefs)
+    // A device that has been installed: Hubitat calls installed() for a new one. The tests of an update or a driver
+    // swap remove this again.
+    d.state.schema = driverClass.STATE_SCHEMA
     d.device.onRemoveSetting = { String n -> d.settings.remove(n) }
     driverClass.WIFI_FRAMES.clear()                                   // in memory, shared by every instance
     d.onHubCommand = { List<String> cmds ->
@@ -1027,17 +1030,27 @@ def wifiSent = { drv ->
     }
 }
 
-check("wifi: setWifi sends enable and the network, then the password, then Action 1, each after an acknowledgement") {
+/** The plug acknowledges n Wi-Fi writes, one by one; the next frame goes 2 s after each. */
+def acked = { drv, int n -> n.times { deliver(drv, wifiAck()); drv.advance(2_000) } }
+/** An earlier setup's write went out this instant (and was refused): the next setup waits for a quiet channel. */
+def justWrote = { drv ->
+    drv.setWifi("Old Net", "longenough1")
+    deliver(drv, wifiFrame("04", ["87", "06", "00"]))
+}
+
+check("wifi: setWifi sends Action 0, enable and the network, the password, then Action 1, each after an acknowledgement") {
     def d = newDriver()
     d.setWifi("Home Net", "correct horse 42")
-    expect(wifiSent(d) == [["02", "0400" + "10" + "01" + "0500" + "42" + "08" + hexOfText("Home Net")]], "first write alone, no DHCP: ${wifiSent(d)}")
+    expect(wifiSent(d) == [["02", "0200" + "20" + "00"]], "Action 0 alone, resetting the staged values before they are edited: ${wifiSent(d)}")
     expect(d.sentCommands().every { !it.contains(" 0xFC02 ") || it.startsWith("he raw 0x1A2B 1 0xEF 0xFC02 {049014") && it.endsWith("} {0xC001}") }, "endpoint EF, Shelly's profile and manufacturer code")
     d.advance(5_000)
     expect(wifiSent(d).size() == 1, "nothing more without an acknowledgement")
-    deliver(d, wifiAck())
-    expect(wifiSent(d)[1] == ["02", "0600" + "42" + "10" + hexOfText("correct horse 42")], "then the password: ${wifiSent(d)}")
-    deliver(d, wifiAck())
-    expect(wifiSent(d)[2] == ["02", "0200" + "20" + "01"], "then Action 1: ${wifiSent(d)}")
+    acked(d, 1)
+    expect(wifiSent(d)[1] == ["02", "0400" + "10" + "01" + "0500" + "42" + "08" + hexOfText("Home Net")], "enable and the network, no DHCP: ${wifiSent(d)}")
+    acked(d, 1)
+    expect(wifiSent(d)[2] == ["02", "0600" + "42" + "10" + hexOfText("correct horse 42")], "then the password: ${wifiSent(d)}")
+    acked(d, 1)
+    expect(wifiSent(d)[3] == ["02", "0200" + "20" + "01"], "then Action 1: ${wifiSent(d)}")
     deliver(d, wifiAck())
     expect(d.lastValue("lastSettingsWrite") == "Wi-Fi Home Net: accepted (wifiStatus and wifiIp show when it has joined)", "${d.events}")
     expect(d.state.wifiPending == null && d.dueAt.wifiTimeout == null && driverClass.WIFI_FRAMES.isEmpty(), "${d.state} ${d.dueAt}")
@@ -1051,7 +1064,7 @@ check("wifi: the password reaches the plug and nothing else: no log line, event 
     List<String> states = []
     d.setWifi("Home Net", pw)
     states << groovy.json.JsonOutput.toJson(d.state)                    // while the password frame waits
-    3.times { deliver(d, wifiAck()); states << groovy.json.JsonOutput.toJson(d.state) }
+    4.times { acked(d, 1); states << groovy.json.JsonOutput.toJson(d.state) }
     d.advance(60_000)
     expect(d.sentCommands().any { it.contains(hexPw) }, "positive control: the password did go to the plug")
     String seen = d.logLines.join("\n") + "\n" + states.join("\n") + "\n" + groovy.json.JsonOutput.toJson(d.state) + "\n" + d.events.collect { "${it.value} ${it.descriptionText}" }.join("\n")
@@ -1061,12 +1074,12 @@ check("wifi: the password reaches the plug and nothing else: no log line, event 
 check("wifi: an open network sends no password; a bad name or password is not sent; a second setWifi waits") {
     def d = newDriver()
     d.setWifi("Cafe", "")
-    deliver(d, wifiAck())
-    expect(wifiSent(d)[1] == ["02", "0600" + "42" + "00"], "an empty password, so the plug forgets the old one: ${wifiSent(d)}")
+    acked(d, 2)
+    expect(wifiSent(d)[2] == ["02", "0600" + "42" + "00"], "an empty password, so the plug forgets the old one: ${wifiSent(d)}")
     d.setWifi("Other", "longenough1")
-    expect(wifiSent(d).size() == 2 && d.lastValue("lastSettingsWrite") == "Wi-Fi Other: not sent (another Wi-Fi write is in progress; try again in a minute)", "${d.events}")
-    deliver(d, wifiAck())
-    expect(wifiSent(d)[2] == ["02", "0200" + "20" + "01"], "then Action 1: ${wifiSent(d)}")
+    expect(wifiSent(d).size() == 3 && d.lastValue("lastSettingsWrite") == "Wi-Fi Other: not sent (another Wi-Fi write is in progress; try again in a minute)", "${d.events}")
+    acked(d, 1)
+    expect(wifiSent(d)[3] == ["02", "0200" + "20" + "01"], "then Action 1: ${wifiSent(d)}")
     deliver(d, wifiAck())
     expect(d.lastValue("lastSettingsWrite").startsWith("Wi-Fi Cafe: accepted"), "the first one still completes: ${d.events}")
     def e = newDriver()
@@ -1097,7 +1110,7 @@ check("wifi: a refused write or no acknowledgement ends the attempt and drops it
     def e = newDriver()
     e.setWifi("Home Net", "correct horse 42")
     deliver(e, wifiAck())
-    e.advance(30_000)
+    e.advance(33_000)
     expect(e.lastValue("lastSettingsWrite") == "Wi-Fi Home Net: unconfirmed (not every write was acknowledged in 30 s; run setWifi again)", "${e.events}")
     expect(e.state.wifiPending == null && driverClass.WIFI_FRAMES.isEmpty(), "${e.state}")
     deliver(e, wifiAck())
@@ -1107,29 +1120,29 @@ check("wifi: a refused write or no acknowledgement ends the attempt and drops it
 check("wifi: Status and IP are read back after Action 1 until the plug has an address, at most 4 times") {
     def d = newDriver()
     d.setWifi("Home Net", "correct horse 42")
-    3.times { deliver(d, wifiAck()) }
+    acked(d, 4)
     d.advance(10_000)
     List s = wifiSent(d)
-    expect(s.size() == 5 && s[3] == ["02", "0200" + "20" + "00"] && s[4] == ["00", "0000" + "0100" + "0500"], "Action 0, then a read of Status, IP and SSID: ${s}")
+    expect(s.size() == 6 && s[4] == ["00", "0000" + "0100"] && s[5] == ["00", "0500"], "a read of Status and IP, the SSID in its own frame, no write: ${s}")
     deliver(d, wifiStatusReply("connecting", ""))
     expect(d.lastValue("wifiStatus") == "connecting" && d.lastValue("wifiIp") == "none" && d.dueAt.wifiRead != null, "${d.events} ${d.dueAt}")
     d.advance(15_000)
-    expect(wifiSent(d).size() == 7, "read again 15 s later: ${wifiSent(d)}")
-    deliver(d, wifiStatusReply("got ip", "192.0.2.44"))                // RFC 5737 documentation address
+    expect(wifiSent(d).size() == 8, "read again 15 s later: ${wifiSent(d)}")
+    deliver(d, wifiStatusReply("got ip", "192.0.2.44", "Home Net"))    // RFC 5737 documentation address
     expect(d.lastValue("wifiStatus") == "got ip" && d.lastValue("wifiIp") == "192.0.2.44", "${d.events}")
     expect(d.dueAt.wifiRead == null && d.state.wifiReadsLeft == null, "no more reads once it has an address: ${d.dueAt}")
     def e = newDriver()
     e.setWifi("Home Net", "")
-    3.times { deliver(e, wifiAck()) }
+    acked(e, 4)
     e.advance(120_000)
-    expect(wifiSent(e).count { it[0] == "00" } == 4 && e.dueAt.wifiRead == null, "gives up after 4 reads: ${wifiSent(e)}")
+    expect(wifiSent(e).count { it[0] == "00" } == 8 && e.dueAt.wifiRead == null, "gives up after 4 reads: ${wifiSent(e)}")
 }
 
 check("recorded: plug A (fw 2.0.0) answers Status connecting, IP 0.0.0.0: no address yet, so the reads go on") {
     // 2026-10-15 11:22 from plug A on 1.3.0, as the driver decoded it; its SSID attribute was not read yet.
     def d = newDriver()
     d.setWifi("Home Net", "")
-    3.times { deliver(d, wifiAck()) }                                      // network, the empty password, Action 1
+    acked(d, 4)                                                          // Action 0, network, the empty password, Action 1
     d.advance(10_000)
     deliver(d, wifiStatusReply("connecting", "0.0.0.0", ""))
     expect(d.lastValue("wifiStatus") == "connecting" && d.lastValue("wifiIp") == "none" && d.lastValue("wifiNetwork") == "none", "${d.events}")
@@ -1138,23 +1151,20 @@ check("recorded: plug A (fw 2.0.0) answers Status connecting, IP 0.0.0.0: no add
     expect(d.lastValue("wifiIp") == "192.0.2.44" && d.lastValue("wifiNetwork") == "Home Net" && d.dueAt.wifiRead == null, "${d.events} ${d.dueAt}")
 }
 
-check("wifi: Configure and Refresh leave Action 0 and the reads to the driver, which stamps the quiet window when it sends them; unsupported is remembered") {
-    // Fourth review: an Action 0 queued on the hub behind Configure's reads went out 14 s after the driver stamped it,
-    // so a setup that had waited its 10 s took the acknowledgement of that Action 0 for its own first frame's.
+check("wifi: Configure and Refresh only read Status and IP: no Action write, no quiet window; unsupported is remembered") {
     def d = newDriver()
     List<String> c = d.configure()
     expect(!c.any { it.contains(" 0xFC02 ") } && d.dueAt.wifiRead == d.clockMs + 3_000, "nothing of FC02 queued on the hub: ${c} ${d.dueAt}")
     d.advance(3_000)
-    List s = wifiSent(d)
-    expect(s.size() == 2 && s[0] == ["02", "0200" + "20" + "00"] && s[1] == ["00", "0000" + "0100" + "0500"], "Action 0, then the read of Status, IP and SSID: ${s}")
-    expect(d.state.wifiBusyMs == d.clockMs, "stamped when sent, not when Configure ran: ${d.state.wifiBusyMs} vs ${d.clockMs}")
+    expect(wifiSent(d) == [["00", "0000" + "0100"]], "a read, which leaves what another app staged alone: ${wifiSent(d)}")
+    expect(d.state.wifiBusyMs == null, "a read opens no quiet window: ${d.state.wifiBusyMs}")
     d.setWifi("Home Net", "correct horse 42")
-    expect(d.dueAt.wifiStart == d.clockMs + 11_000, "the whole quiet window from the real send: ${d.dueAt}")
+    expect(d.dueAt.wifiStart == null && wifiSent(d).last() == ["02", "0200" + "20" + "00"], "Action 0 only now, before editing: ${wifiSent(d)}")
     def e = newDriver()
     expect(!e.refresh().any { it.contains(" 0xFC02 ") } && e.dueAt.wifiRead == e.clockMs + 1_000, "${e.dueAt}")
-    e.setWifi("Home Net", "correct horse 42")                                              // staged before the read goes out
+    e.setWifi("Home Net", "correct horse 42")
     e.advance(1_000)
-    expect(!wifiSent(e).any { it[0] == "02" && it[1].startsWith("0200") } && wifiSent(e).any { it[0] == "00" }, "the read without Action 0 while a setup is staged: ${wifiSent(e)}")
+    expect(wifiSent(e).count { it[0] == "02" } == 1, "the only write is the setup's own Action 0: ${wifiSent(e)}")
     def f = newDriver()
     deliver(f, wifiFrame("01", ["00", "00", "86", "01", "00", "86"]))
     f.refresh()
@@ -1316,15 +1326,16 @@ check("plug settings: a cutoff is not retried once the load rose or the preferen
 
 check("wifi: a setup waits 10 s after the last Wi-Fi write and ignores an acknowledgement it did not earn") {
     def d = newDriver()
-    d.refresh(); d.advance(1_000)                                                            // Action 0 just went out
+    justWrote(d)
     d.setWifi("Home Net", "correct horse 42")
     expect(!wifiSent(d).any { it[0] == "02" && it[1].startsWith("0400") }, "nothing sent yet: ${wifiSent(d)}")
     expect(d.dueAt.wifiStart == d.clockMs + 11_000 && d.dueAt.wifiTimeout == d.clockMs + 41_000, "${d.dueAt}")
-    deliver(d, wifiAck())                                                                    // the late answer to Action 0
+    deliver(d, wifiAck())                                                                    // a late answer to the earlier write
     expect(d.state.wifiPending.sent == 0 && !wifiSent(d).any { it[1].startsWith("0400") }, "a stray acknowledgement sends nothing: ${wifiSent(d)}")
     d.advance(11_000)
-    expect(wifiSent(d).last()[1].startsWith("0400"), "then the setup starts: ${wifiSent(d)}")
-    3.times { deliver(d, wifiAck()) }
+    expect(wifiSent(d).size() == 2 && d.state.wifiPending.sent == 1, "then the setup starts, with its own Action 0: ${wifiSent(d)}")
+    d.advance(2_000)
+    acked(d, 4)
     expect(d.lastValue("lastSettingsWrite").startsWith("Wi-Fi Home Net: accepted"), "${d.events}")
 }
 
@@ -1403,11 +1414,12 @@ check("trip: a 0 W report right before the off does not hide a protection trip; 
 
 check("wifi: a stale error during the quiet wait does not cancel a setup that has not started") {
     def d = newDriver()
-    d.refresh(); d.advance(1_000)                                                            // Action 0 just went out
+    justWrote(d)
+    int before = d.eventsNamed("lastSettingsWrite").size()
     d.setWifi("Home Net", "correct horse 42")
-    deliver(d, wifiFrame("04", ["88", "03", "00"]))                                           // a late refusal of that Action 0
+    deliver(d, wifiFrame("04", ["88", "03", "00"]))                                           // a late refusal of the earlier write
     deliver(d, wifiFrame("0B", ["02", "84"]))                                                 // and a late default response
-    expect(d.state.wifiPending?.network == "Home Net" && d.lastValue("lastSettingsWrite") == null, "still staged: ${d.events}")
+    expect(d.state.wifiPending?.network == "Home Net" && d.eventsNamed("lastSettingsWrite").size() == before, "still staged: ${d.events}")
     d.advance(11_000)
     deliver(d, wifiFrame("04", ["88", "03", "00"]))                                           // now it is about this setup
     expect(d.lastValue("lastSettingsWrite") == "Wi-Fi Home Net: refused (attribute 0003: read-only attribute)", "${d.events}")
@@ -1790,12 +1802,12 @@ check("plug settings: a default response refusing the 0006/4003 write falls back
 check("wifi: each frame gets its own 30 s to be acknowledged; three slow acknowledgements still complete the setup") {
     def d = newDriver()
     d.setWifi("Home Net", "correct horse 42")
-    3.times { d.advance(12_000); deliver(d, wifiAck()) }                                     // 36 s in all
+    4.times { d.advance(12_000); deliver(d, wifiAck()) }                                     // 48 s in all
     expect(d.lastValue("lastSettingsWrite").startsWith("Wi-Fi Home Net: accepted"), "${d.events}")
     def e = newDriver()
     e.setWifi("Home Net", "correct horse 42")
     deliver(e, wifiAck())
-    e.advance(31_000)                                                                        // the second frame waits in vain
+    e.advance(33_000)                                                                        // the second frame waits in vain
     expect(e.lastValue("lastSettingsWrite") == "Wi-Fi Home Net: unconfirmed (not every write was acknowledged in 30 s; run setWifi again)", "${e.events}")
 }
 
@@ -1882,10 +1894,11 @@ check("wifi: a setup still being acknowledged is not forgotten as stale after 60
     def d = newDriver()
     d.setWifi("Home Net", "correct horse 42")
     d.advance(25_000); deliver(d, wifiAck())                                                 // frame 2 at 25 s
-    d.advance(25_000); deliver(d, wifiAck())                                                 // Action 1 at 50 s
+    d.advance(25_000); deliver(d, wifiAck())                                                 // the password goes at 52 s
     d.advance(11_000); d.applyPlugSettings()                                                 // 61 s: the stale check runs
     expect(d.state.wifiPending?.network == "Home Net" && d.logsMatching("forgetting a Wi-Fi write").isEmpty(), "${d.state} ${d.logLines}")
     d.advance(14_000); deliver(d, wifiAck())                                                 // 75 s
+    d.advance(5_000); deliver(d, wifiAck())                                                  // Action 1
     expect(d.lastValue("lastSettingsWrite").startsWith("Wi-Fi Home Net: accepted"), "${d.events}")
 }
 
@@ -1918,12 +1931,12 @@ check("trip: a cycle whose one power report was parsed before its on report, or 
     g.advance(100); deliver(g, frame("0006", "0000", "10", "01"))
     g.advance(700_000); deliver(g, frame("0006", "0000", "10", "00"))                        // silent for longer than it reports
     expect(g.lastValue("tripCount") == null, "${g.events}")
-    def h = newDriver()                                                                      // a reading at the on counts, however long ago
+    def h = newDriver()                                                                      // nor a reading at the on, once reports are overdue
     giveUnits(h, UNITS_020000FF)
     deliver(h, frame("0B04", "050B", "29", hex(2000, 4)))
     deliver(h, frame("0006", "0000", "10", "01"))
     h.advance(700_000); deliver(h, frame("0006", "0000", "10", "00"))
-    expect(h.lastValue("tripCount") == 1, "${h.events}")
+    expect(h.lastValue("tripCount") == null, "${h.events}")
 }
 
 check("plug settings: a reply to another request drops its length too, so it cannot confirm this request's cut opening") {
@@ -2002,8 +2015,7 @@ check("trip: an off when the auto-off timer the driver set is due is logged as t
     d.advance(500)
     deliver(d, frame("0006", "0000", "10", "00"))
     expect(d.eventsNamed("switch").last().type == "physical", "the off is still a physical off: ${d.eventsNamed('switch')}")
-    expect(d.logsMatching("WARN Test Plug: switched itself off").isEmpty(), "no trip at 597.5 s under 1986 W: ${d.logLines}")
-    expect(d.logsMatching("INFO Test Plug: switched itself off by its auto-off timer (600 s after it was switched on)").size() == 1, "${d.logLines}")
+    expect(d.lastValue("tripCount") == 1 && d.logsMatching("the auto-off timer was also due").size() == 1, "597.5 s under 1986 W: counted, and said to be ambiguous: ${d.logLines}")
     d.on()
     d.advance(500)
     deliver(d, frame("0006", "0000", "10", "01"))
@@ -2011,7 +2023,7 @@ check("trip: an off when the auto-off timer the driver set is due is logged as t
     deliver(d, frame("0B04", "050B", "29", hex(1986, 4)))
     d.advance(1_100)
     deliver(d, frame("0006", "0000", "10", "00"))
-    expect(d.logsMatching("WARN Test Plug: switched itself off").size() == 1 && d.lastValue("tripCount") == 1, "an off 2 s after the on under 1986 W is a trip: ${d.logLines}")
+    expect(d.logsMatching("WARN Test Plug: switched itself off").size() == 2 && d.lastValue("tripCount") == 2, "an off 2 s after the on under 1986 W is a trip: ${d.logLines}")
 }
 
 check("wifiOff: sends WiFi.SetConfig with the station disabled, waits for another write, reads the Wi-Fi state back when accepted or unconfirmed") {
@@ -2174,7 +2186,7 @@ check("trip: the auto-off timer is judged from the latest switch-on and the dela
     deliver(e, frame("0B04", "050B", "29", hex(1986, 4)))
     e.advance(599_500)
     deliver(e, frame("0006", "0000", "10", "00"))
-    expect(e.logsMatching(timer600).size() == 1 && e.logsMatching("WARN Test Plug: switched itself off").isEmpty(), "${e.logLines}")
+    expect(e.lastValue("tripCount") == 1 && e.logsMatching("the auto-off timer was also due").size() == 1, "${e.logLines}")
     // an off long after the timer was due is not the timer: the timer had fired already, or was not running
     def f = timerOn(600, 1)
     f.advance(699_000)
@@ -2298,9 +2310,8 @@ check("trip: an off while the mains was within 2% of the voltage limit the plug 
 
 check("wifiOff: refused while a setWifi setup is staged for a quiet channel, not only while it is being sent") {
     def q = newDriver()
-    q.refresh()
-    q.advance(1_000)
-    expect(q.state.wifiBusyMs == q.clockMs, "positive control: the Wi-Fi read just went out: ${q.state}")
+    justWrote(q)
+    expect(q.state.wifiBusyMs == q.clockMs, "positive control: a Wi-Fi write just went out: ${q.state}")
     q.setWifi("Home Net", "correct horse 42")
     expect(q.state.wifiPending != null && q.state.wifiPending.sent == 0 && q.dueAt.wifiStart != null, "staged, not sent: ${q.state.wifiPending} ${q.dueAt}")
     q.wifiOff()
@@ -2330,6 +2341,7 @@ check("reporting: set up again when the plug only answers reads, at most every 6
     def d = newDriver()
     giveUnits(d, UNITS_020000FF)
     deliver(d, frame("0006", "0000", "10", "01"))
+    d.applyReporting()
     int before = d.zigbee.reporting.size()
     d.advance(1_740_000); answersRead(d); d.healthCheck()
     expect(d.zigbee.reporting.size() == before, "29 min without a report: not yet")
@@ -2347,6 +2359,7 @@ check("reporting: also set up again when the plug is heard only through the heal
     def d = newDriver()
     giveUnits(d, UNITS_020000FF)
     deliver(d, frame("0006", "0000", "10", "01"))
+    d.applyReporting()
     d.advance(1_920_000); d.healthCheck()
     int before = d.zigbee.reporting.size()
     d.advance(3_000); answersRead(d)
@@ -2360,20 +2373,22 @@ check("reporting: left alone after a report, right after an update from 1.5.2, a
     deliver(d, frame("0006", "0000", "10", "01"))
     int before = d.zigbee.reporting.size()
     d.advance(1_860_000)
-    deliver(d, frame("0B04", "0505", "21", hex(11960, 4)))              // a report from another cluster counts
+    deliver(d, frame("0006", "0000", "10", "01"))                        // every attribute has reported
+    ["0505", "0508", "050B", "0300"].each { deliver(d, frame("0B04", it, "21", "0001")) }
+    deliver(d, frame("0702", "0000", "25", "000000000001"))
     d.healthCheck()
     expect(d.zigbee.reporting.size() == before, "a fresh report: nothing to do")
     def e = newDriver()
     giveUnits(e, UNITS_020000FF)
     answersRead(e)
-    e.state.remove("lastReportMs")
+    e.state.remove("reportingSinceMs")
     e.healthCheck()
-    expect(e.zigbee.reporting.isEmpty() && e.state.lastReportMs == e.clockMs, "1.5.2 kept no stamp: count from here: ${e.state}")
+    expect(e.zigbee.reporting.isEmpty() && e.state.reportingSinceMs == e.clockMs, "1.5.2 kept no stamp: count from here: ${e.state}")
     ["rpcPending", "startUpPending", "wifiPending"].each { String key ->
         def f = newDriver()
     giveUnits(f, UNITS_020000FF)
         answersRead(f)
-        f.state.lastReportMs = f.clockMs - 7_200_000L
+        f.state.reportingSinceMs = f.clockMs - 7_200_000L
         f.state[key] = [key: "led", at: f.clockMs]
         f.healthCheck()
         expect(f.zigbee.reporting.isEmpty(), "${key}: waits")
@@ -2650,6 +2665,7 @@ check("1.6.0 preferences: only a changed value is sent; a failed one is retried 
     d.configure()
     d.advance(100_000)
     expect(rpcRequests(d).size() == 2, "Configure does not retry: ${rpcRequests(d)}")
+    deliver(d, frame("0006", "0000", "10", "00"))                       // nothing is sent to a silent plug
     d.updated()
     d.advance(30_000)
     expect(rpcRequests(d).size() == 3, "a Save retries: ${rpcRequests(d)}")
@@ -2668,6 +2684,7 @@ check("1.6.0 upgrade: stored preferences become the baseline and nothing is sent
     def d = newDriver(powerLimitWatts: 1800, currentLimitAmps: 10, powerOnState: "off")
     d.state.firmware = "old"                                                  // a driver that has run before
     d.state.plugSettings = [power_limit: 1800]
+    d.state.remove("schema")
     d.configure()
     d.updated()
     d.updated()
@@ -2675,6 +2692,7 @@ check("1.6.0 upgrade: stored preferences become the baseline and nothing is sent
     expect(rpcRequests(d).isEmpty() && d.zigbee.writes.isEmpty(), "${rpcRequests(d)} ${d.zigbee.writes}")
     def adopted = d.logsMatching("kept as they are")
     expect(adopted.size() == 1 && adopted[0].contains("current limit 10 A") && adopted[0].contains("power-on state off"), "${d.logLines}")
+    deliver(d, frame("0006", "0000", "10", "00"))                       // the plug answers
     d.settings.currentLimitAmps = 12
     d.updated()
     d.advance(30_000)
@@ -2685,6 +2703,7 @@ check("1.6.0 upgrade: on the first Save a value that differs from the confirmed 
     def d = newDriver(autoOffSeconds: 900, powerOnState: "off")
     d.state.firmware = "old"
     d.state.plugSettings = [auto_off: 600]
+    d.state.remove("schema")
     d.updated()
     d.advance(30_000)
     expect(rpcRequests(d).size() == 1 && rpcRequests(d)[0].contains('"auto_off_delay":900'), "${rpcRequests(d)}")
@@ -2935,6 +2954,277 @@ check("1.6.0 rpc: duplicate and stale acknowledgements never make an outcome, an
     replyWith(d, '"result":{"restart_required":false}')
     deliver(d, rpcWriteAck)
     expect(d.state.rpcPending == null && d.lastValue("lastSettingsWrite") == "power limit 500 W: accepted", "${d.events}")
+}
+
+// --------------------------------------------------------------------------- 1.6.0 health, Wi-Fi, lifecycle, trips
+
+def healthPings = { d -> d.sentCommands().count { it.startsWith("he rattr 0x1A2B 0x01 0x0006 0x0000") } }
+
+check("1.6.0 health: ZDO and malformed frames after a health ping do not keep the plug online") {
+    def d = newDriver()
+    d.configure()
+    d.advance(9_000)
+    deliver(d, catchall("0000", "00", ["01", "2A", "1B"], "0000"))
+    deliver(d, [cluster: "0B04"])                                       // neither an attribute nor a command
+    deliver(d, [raw: "garbled"])
+    d.advance(200_000)
+    expect(d.lastValue("healthStatus") == "offline", "${d.events}")
+    deliver(d, catchall("0000", "00", ["02", "2A", "1B"], "0000"))
+    deliver(d, [cluster: "0B04"])
+    expect(d.lastValue("healthStatus") == "offline" && d.dueAt.resumeSetup == null, "nothing cancels the verdict: ${d.events}")
+    deliver(d, frame("0006", "0000", "10", "00"))
+    expect(d.lastValue("healthStatus") == "online" && d.dueAt.resumeSetup != null, "${d.events}")
+}
+
+check("1.6.0 health: repeated saves and Configures on a silent plug warn once and do not restart the offline clock") {
+    def d = newDriver()
+    d.configure()
+    d.advance(70_000)
+    d.updated(); d.advance(40_000)
+    d.configure(); d.advance(75_000)                                    // 185 s
+    d.advance(5_000)
+    expect(d.lastValue("healthStatus") == "offline", "three minutes after Configure: ${d.events}")
+    d.updated(); d.advance(40_000)
+    expect(d.logsMatching(NOT_ANSWERING).size() == 1, "one warning per outage: ${d.logLines}")
+}
+
+check("1.6.0 health: no settings write goes to a plug that does not answer; it goes out once after the answer") {
+    def d = newDriver(powerOnState: "off")
+    deliver(d, frame("0006", "0000", "10", "00"))
+    d.advance(1_920_000); d.healthCheck(); d.advance(200_000)
+    expect(d.lastValue("healthStatus") == "offline", "${d.events}")
+    d.updated(); d.advance(120_000)
+    expect(rpcRequests(d).isEmpty() && d.zigbee.writes.isEmpty(), "nothing written: ${rpcRequests(d)} ${d.zigbee.writes}")
+    expect(d.logsMatching("settings are not sent while the plug does not answer").size() == 1, "${d.logLines}")
+    deliver(d, frame("0006", "0000", "10", "00"))
+    d.advance(31_000)
+    expect(rpcRequests(d).count { it.contains("initial_state") } >= 1, "sent after the answer: ${d.logLines}")
+}
+
+check("1.6.0 health: an abandoned write (hub restart) cannot hold up reporting recovery") {
+    ["rpcPending", "startUpPending", "wifiPending"].each { String key ->
+        def d = newDriver()
+        giveUnits(d, UNITS_020000FF)
+        deliver(d, frame("0006", "0000", "10", "01"))
+        d.applyReporting()
+        int before = d.zigbee.reporting.size()
+        d.advance(3_600_000)
+        d.state[key] = [key: "led", at: d.clockMs - 600_000L]           // its timeout job was lost
+        answersRead(d)
+        d.healthCheck()
+        expect(d.state[key] == null && d.zigbee.reporting.size() > before, "${key}: ${d.state}")
+    }
+}
+
+check("1.6.0 health: only the reporting that has gone quiet is set up again") {
+    def d = newDriver()
+    giveUnits(d, UNITS_020000FF)
+    deliver(d, frame("0006", "0000", "10", "01"))
+    d.applyReporting()
+    int before = d.zigbee.reporting.size()
+    d.advance(1_900_000)
+    deliver(d, frame("0006", "0000", "10", "01"))
+    deliver(d, frame("0B04", "0505", "21", hex(11960, 4)))
+    deliver(d, frame("0B04", "0508", "21", hex(100, 4)))
+    deliver(d, frame("0B04", "050B", "29", hex(10, 4)))
+    deliver(d, frame("0B04", "0300", "21", hex(6000, 4)))
+    d.healthCheck()
+    List added = d.zigbee.reporting.drop(before)
+    expect(added.size() == 1, "energy alone went quiet: ${added}")
+    expect(d.zigbee.reportingFor(0x0702, 0x0000) != null && d.zigbee.switchCommands.isEmpty(), "${added}")
+}
+
+check("1.6.0 wifi: setWifi waits for a pending or retrying wifiOff or wifiOn") {
+    ["wifiOff", "wifiOn"].each { String cmd ->
+        def d = newDriver()
+        d."$cmd"()
+        d.setWifi("Home Net", "correct horse 42")
+        expect(wifiSent(d).isEmpty() && d.state.wifiPending == null, "${cmd}: ${wifiSent(d)}")
+        d.advance(26_000)                                              // the RPC is retrying
+        d.setWifi("Home Net", "correct horse 42")
+        expect(wifiSent(d).isEmpty() && d.lastValue("lastSettingsWrite").contains("not sent"), "${cmd}: ${d.events}")
+    }
+}
+
+check("1.6.0 wifi: Action 0 is the first acknowledged step, and a duplicate acknowledgement advances nothing") {
+    def d = newDriver()
+    d.setWifi("Home Net", "correct horse 42")
+    expect(wifiSent(d) == [["02", "0200" + "20" + "00"]], "${wifiSent(d)}")
+    deliver(d, wifiAck()); deliver(d, wifiAck()); deliver(d, wifiAck())
+    expect(wifiSent(d).size() == 1, "nothing until the gap has passed: ${wifiSent(d)}")
+    d.advance(2_000)
+    expect(wifiSent(d).size() == 2 && wifiSent(d)[1][1].startsWith("0400"), "${wifiSent(d)}")
+    d.advance(5_000)
+    expect(wifiSent(d).size() == 2, "the duplicates earned nothing: ${wifiSent(d)}")
+}
+
+def ackWifi = { d, int n -> n.times { deliver(d, wifiAck()); d.advance(2_000) } }
+
+check("1.6.0 wifi: a status refresh writes nothing") {
+    def d = newDriver()
+    d.configure(); d.advance(3_000)
+    d.refresh(); d.advance(1_000)
+    expect(!wifiSent(d).isEmpty() && wifiSent(d).every { it[0] == "00" }, "${wifiSent(d)}")
+    expect(d.state.wifiBusyMs == null, "${d.state}")
+}
+
+check("1.6.0 wifi: a partial address, another network or no got-ip state does not end verification") {
+    def d = newDriver()
+    d.setWifi("Home Net", "correct horse 42"); ackWifi(d, 4)
+    d.advance(10_000)
+    deliver(d, wifiStatusReply("connecting", "192.0.2.44", "Home Net"))
+    expect(d.state.wifiTarget != null && d.dueAt.wifiRead != null, "not connected yet: ${d.state}")
+    deliver(d, wifiStatusReply("got ip", "192.0.2.9", "Old Net"))
+    expect(d.state.wifiTarget != null, "another network: ${d.state}")
+    Map cut = wifiStatusReply("got ip", "192.0.2.44")
+    cut.data = cut.data.take(cut.data.size() - 4)                       // the address arrives cut short
+    deliver(d, cut)
+    expect(d.lastValue("wifiIp") != "192." && d.state.wifiTarget != null && !d.events.any { it.name == "wifiIp" && it.value != "none" && !(it.value ==~ /\d+(\.\d+){3}/) }, "${d.events}")
+    deliver(d, wifiStatusReply("got ip", "192.0.2.44", "Home Net"))
+    expect(d.state.wifiTarget == null && d.dueAt.wifiRead == null && d.logsMatching("Wi-Fi Home Net: connected").size() == 1, "${d.state} ${d.logLines}")
+}
+
+check("1.6.0 wifi: a setup the plug never connects with is reported as not verified, once") {
+    def d = newDriver()
+    d.setWifi("Home Net", "correct horse 42"); ackWifi(d, 4)
+    10.times { d.advance(10_000); deliver(d, wifiStatusReply("connecting", "0.0.0.0", "Home Net")) }
+    d.advance(60_000)
+    expect(d.lastValue("lastSettingsWrite") == "Wi-Fi Home Net: not verified (the plug answered status connecting, address none)", "${d.events}")
+    expect(d.state.wifiTarget == null && d.logsMatching("not verified").size() == 1, "${d.logLines}")
+}
+
+check("1.6.0 wifi: wifiOff is verified by a disconnected station") {
+    def d = newDriver()
+    d.wifiOff(); acceptRpc(d, 1)
+    d.advance(10_000)
+    deliver(d, wifiStatusReply("got ip", "192.0.2.44"))
+    expect(d.state.wifiTarget != null, "${d.state}")
+    deliver(d, wifiStatusReply("disconnected", "0.0.0.0"))
+    expect(d.state.wifiTarget == null && d.logsMatching("Wi-Fi off: confirmed").size() == 1, "${d.logLines}")
+}
+
+check("1.6.0 wifi: password frames are dropped when they expire, when the network id changes and on uninstall") {
+    def d = newDriver()
+    d.setWifi("Home Net", "correct horse 42")
+    expect(!driverClass.WIFI_FRAMES.isEmpty(), "staged")
+    d.device.deviceNetworkId = "3C4D"
+    deliver(d, wifiAck()); d.advance(2_000)
+    expect(driverClass.WIFI_FRAMES.isEmpty() && d.state.wifiPending == null && wifiSent(d).size() == 1, "${wifiSent(d)} ${d.state}")
+    def e = newDriver()
+    e.setWifi("Home Net", "correct horse 42")
+    e.uninstalled()
+    expect(driverClass.WIFI_FRAMES.isEmpty(), "uninstalled")
+    def f = newDriver()
+    f.setWifi("Home Net", "correct horse 42")
+    f.dueAt.remove("wifiTimeout")                                      // the job never fires
+    f.state.remove("wifiPending")                                      // and the state is gone (driver changed back and forth)
+    f.advance(600_000); f.healthCheck()
+    expect(driverClass.WIFI_FRAMES.isEmpty(), "expired")
+}
+
+check("1.6.0 bluetooth: only on or off is sent; anything else is refused and sends nothing") {
+    ["", "toggle", "enable", "of", "1", null].each { String bad ->
+        def d = newDriver()
+        d.setBluetooth(bad)
+        expect(rpcRequests(d).isEmpty() && d.logsMatching("use on or off").size() == 1, "'${bad}': ${rpcRequests(d)} ${d.logLines}")
+    }
+    def on = newDriver(); on.setBluetooth(" ON ")
+    expect(rpcRequests(on).size() == 1 && rpcRequests(on)[0].contains('"enable":true'), "${rpcRequests(on)}")
+    def off = newDriver(); off.setBluetooth("Off")
+    expect(rpcRequests(off)[0].contains('"enable":false') && !rpcRequests(off)[0].toLowerCase().contains("pair"), "${rpcRequests(off)}")
+}
+
+check("1.6.0 lifecycle: the driver runs one entry point at a time") {
+    expect(newDriver().metadataRecord.definition.singleThreaded == true, "${newDriver().metadataRecord.definition}")
+}
+
+check("1.6.0 lifecycle: after a driver swap, stored preferences first seen by Configure or a message are not sent by a Save") {
+    [{ it.configure() }, { it.refresh() }, { deliver(it, frame("0006", "0000", "10", "00")) }].each { first ->
+        def d = newDriver(powerLimitWatts: 1800, powerOnState: "off")
+        d.state.remove("schema")                                        // a swap leaves no state
+        first(d)
+        deliver(d, frame("0006", "0000", "10", "00"))
+        d.updated(); d.advance(120_000)
+        expect(rpcRequests(d).isEmpty() && d.zigbee.writes.isEmpty(), "${rpcRequests(d)}")
+        d.settings.powerOnState = "on"
+        d.updated(); d.advance(31_000)
+        expect(rpcRequests(d).any { it.contains("initial_state") } && !rpcRequests(d).any { it.contains("power_limit") }, "only the change: ${rpcRequests(d)}")
+    }
+    def n = newDriver(powerOnState: "off")                              // a new device: the first Save sends what was entered
+    n.settings.remove("powerOnState")
+    n.installed()
+    n.settings.powerOnState = "off"
+    n.updated()
+    deliver(n, frame("0006", "0000", "10", "00"))
+    n.advance(31_000)
+    expect(rpcRequests(n).any { it.contains("initial_state") }, "${n.logLines}")
+}
+
+check("1.6.0 lifecycle: state keys of earlier versions are removed once") {
+    def d = newDriver()
+    d.state.remove("schema")
+    d.state.putAll([lastRxMs: 1L, lastReportMs: 1L, reportingAgainMs: 1L, prevWatts: 5])
+    d.refresh()
+    expect(d.state.lastReportMs == null && d.state.reportingAgainMs == null && d.state.prevWatts == null, "${d.state}")
+}
+
+/** On, with a load, for a plug with a 600 s auto-off timer. */
+def timed = { int watts ->
+    def d = newDriver()
+    giveUnits(d, UNITS_020000FF)
+    d.state.plugSettings = [auto_off: 600]
+    d.state.autoOffSeconds = 600
+    d.on(); d.advance(500); deliver(d, frame("0006", "0000", "10", "01"))
+    d.advance(591_000)
+    deliver(d, frame("0B04", "050B", "29", hex(watts, 4)))
+    d.advance(6_500)
+    deliver(d, frame("0B04", "050B", "29", hex(0, 4)))
+    deliver(d, frame("0006", "0000", "10", "00"))
+    d
+}
+
+check("1.6.0 trip: a load over the limit switched off as the auto-off timer was due still counts, and says so") {
+    def d = timed(1986)                                                 // off at 597.5 s of 600 s
+    expect(d.lastValue("tripCount") == 1 && d.logsMatching("auto-off timer was also due").size() == 1, "${d.lastValue('lastTrip')} ${d.logLines}")
+    def e = timed(400)
+    expect(e.lastValue("tripCount") == null && e.logsMatching("auto-off timer").size() == 1, "${e.logLines}")
+}
+
+check("1.6.0 trip: a reading older than a reporting period is no evidence of the load at the off") {
+    def d = newDriver()
+    giveUnits(d, UNITS_020000FF)
+    d.on(); d.advance(500); deliver(d, frame("0006", "0000", "10", "01"))
+    deliver(d, frame("0B04", "050B", "29", hex(1750, 4)))
+    d.advance(3_600_000)
+    deliver(d, frame("0006", "0000", "10", "00"))
+    expect(d.lastValue("tripCount") == null, "${d.events}")
+}
+
+check("1.6.0 trip: a late report of the driver's own off is not counted as a trip") {
+    def d = newDriver()
+    giveUnits(d, UNITS_020000FF)
+    d.on(); d.advance(500); deliver(d, frame("0006", "0000", "10", "01"))
+    deliver(d, frame("0B04", "050B", "29", hex(1750, 4)))
+    d.off(); d.advance(25_000)
+    deliver(d, frame("0006", "0000", "10", "00"))
+    expect(d.lastValue("tripCount") == null && d.logsMatching("late answer to the off command").size() == 1, "${d.logLines}")
+}
+
+check("1.6.0 relay: no recovery path switches the relay") {
+    def d = newDriver(powerOnState: "off", powerLimitWatts: 1500)
+    d.installed(); d.configure(); d.advance(200_000)                    // silent
+    d.updated(); d.advance(40_000)
+    deliver(d, frame("0006", "0000", "10", "00"))                       // back
+    giveUnits(d, UNITS_020000FF); d.advance(120_000)
+    d.advance(7_200_000); answersRead(d); d.healthCheck(); d.advance(200_000)
+    d.setWifi("Home Net", "correct horse 42"); d.advance(120_000)
+    d.wifiOn(); d.advance(120_000)
+    d.wifiOff(); d.advance(120_000)
+    d.setBluetooth("on"); d.advance(120_000)
+    d.state.rpcPending = [key: "led", at: 0L]; d.healthCheck(); d.refresh(); d.advance(60_000)
+    expect(d.zigbee.switchCommands.isEmpty(), "${d.zigbee.switchCommands}")
+    expect(!d.sentCommands().any { it.startsWith("he cmd") && it.contains(" 0x0006 ") }, "no On/Off cluster command")
+    expect(!rpcRequests(d).any { it.contains('"Switch.Set"') || it.contains("Switch.Toggle") || it.contains('"on":') }, "${rpcRequests(d)}")
 }
 
 // --------------------------------------------------------------------------- summary

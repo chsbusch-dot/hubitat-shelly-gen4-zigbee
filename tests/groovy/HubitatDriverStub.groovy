@@ -170,6 +170,7 @@ class MetadataRecorder {
 
 /** The driver's `device`: identity, data values, current states, and the settings calls it makes. */
 class FakeDevice {
+    Long id = 101L
     String displayName = "Test Plug"
     String deviceNetworkId = "1A2B"
     String endpointId = "01"
