@@ -347,7 +347,8 @@ def build(name: str) -> None:
 
 
 def main(argv: list[str]) -> int:
-    names = argv or ["base", *MUTANTS]
+    # The base comes first and always: a mutant proves nothing unless the unmutated driver passes.
+    names = list(dict.fromkeys(["base", *(argv or MUTANTS)]))
     if OUT.exists() and not argv:
         shutil.rmtree(OUT)
     OUT.mkdir(parents=True, exist_ok=True)
