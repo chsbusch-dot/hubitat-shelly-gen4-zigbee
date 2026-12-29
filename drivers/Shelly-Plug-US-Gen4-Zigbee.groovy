@@ -83,13 +83,17 @@
  * 1.5.2  2026-10-21  The overpower cutoff preference defaults to 1800 W, the plug's maximum and its own default, so a
  *                    new install shows the limit the plug runs at and sends it on the first save; an empty field
  *                    still keeps the plug's setting (WOR-862)
+ * 1.5.3  2026-12-28  Reporting the plug has stopped sending is set up again (at most every 6 hours); a health ping is
+ *                    asked three times before the plug counts as offline; the plug's power-on state is read once a day
+ *                    and a warning says when it was changed outside Hubitat; powerOnState also follows a power-on state
+ *                    that was written over RPC (WOR-1748)
  */
 
 import groovy.json.JsonOutput
 import groovy.transform.Field
 import hubitat.zigbee.zcl.DataType
 
-static String driverVersion() { "1.5.2" }
+static String driverVersion() { "1.5.3" }
 
 metadata {
     definition(
@@ -231,6 +235,11 @@ metadata {
 @Field static final Long RX_STAMP_EVERY_MS = 60000L
 @Field static final Long COMMAND_ECHO_MS = 10000L
 @Field static final Integer PING_GRACE_SECONDS = 60
+@Field static final Integer PING_TRIES = 3                                      // one lost frame must not mark a plug offline
+@Field static final Long REPORTING_AGAIN_MS = 21600000L                         // 6 h: an idle plug may skip its periodic reports
+@Field static final List<String> REPORT_CLUSTERS = ["0006", "0B04", "0702"]
+@Field static final Long CONFIG_READ_EVERY_MS = 86400000L
+@Field static final Integer CONFIG_LONG_ID = 25                                 // characters, see sendRpc
 
 // Shelly's RPC channel over Zigbee: cluster FC01 on endpoint 0xEF, profile 0xC001. A request is written
 // as its length (TxCtl, 0x0001) and its JSON text (TxData, 0x0000); the reply length is RxCtl (0x0002)
@@ -364,30 +373,94 @@ void logsOff() {
 }
 
 /**
- * Every 15 minutes: after three silent reporting periods, ping. Only a ping that goes unanswered marks
- * the plug offline (healthConfirm). An idle plug skips its periodic reports yet answers at once: one plug
+ * Every 15 minutes: after three silent reporting periods, ping. Only PING_TRIES pings in a row that go
+ * unanswered mark the plug offline (healthConfirm). An idle plug skips its periodic reports yet answers at once: one plug
  * went "offline" 8 times in three days that way under 1.0.0, back online within seconds each time.
  */
 void healthCheck() {
     Long last = state.lastRxMs as Long
     long timeoutMs = healthTimeoutSeconds() * 1000L
-    if (last != null && now() - last <= timeoutMs) return
+    if (last != null && now() - last <= timeoutMs) {
+        plugAnswers()
+        return
+    }
     state.healthPingMs = now()
+    state.healthPings = 1
     sendZigbee(ping())
     runIn(PING_GRACE_SECONDS, "healthConfirm")
 }
 
-/** PING_GRACE_SECONDS after a health ping: offline unless something arrived since the ping. */
+/** PING_GRACE_SECONDS after a health ping: ask again, and after PING_TRIES offline unless something arrived since the first. */
 void healthConfirm() {
     Long asked = state.healthPingMs as Long
-    state.remove("healthPingMs")
     Long last = state.lastRxMs as Long
-    if (asked == null || (last != null && last >= asked)) return
+    boolean answered = asked != null && last != null && last >= asked
+    int pings = (state.healthPings ?: PING_TRIES) as int
+    if (asked != null && !answered && pings < PING_TRIES && device.currentValue("healthStatus") != "offline") {
+        state.healthPings = pings + 1
+        sendZigbee(ping())
+        runIn(PING_GRACE_SECONDS, "healthConfirm")
+        return
+    }
+    state.remove("healthPingMs")
+    state.remove("healthPings")
+    if (answered) plugAnswers()
+    if (asked == null || answered) return
     if (device.currentValue("healthStatus") != "offline") {
         String since = last == null ? "since the driver started" : "for ${Math.round((now() - last) / 60000.0)} minutes"
         sendEvent(name: "healthStatus", value: "offline", descriptionText: "${device.displayName} is offline (no message ${since}, no answer to a ping)")
         logWarn "offline, no message ${since} and no answer to a ping"
     }
+}
+
+/** From the health check, when the plug is heard: put right what it has lost. Never switches the relay. */
+private void plugAnswers() {
+    if (state.rpcPending != null || state.startUpPending != null || state.wifiPending != null) return
+    if (!restoreReporting()) checkPowerOnState()
+}
+
+/**
+ * The plug answers but has sent no report for as long as the health check allows: set reporting up again.
+ * Both test plugs stopped reporting in late 2026 while they still answered every ping, and only Configure
+ * would have brought the reports back. True when it was set up again.
+ */
+private boolean restoreReporting() {
+    Long last = state.lastReportMs as Long
+    if (last == null) {                                                         // updated from 1.5.2: count from here
+        state.lastReportMs = now()
+        return false
+    }
+    if (now() - last <= healthTimeoutSeconds() * 1000L) return false
+    Long again = state.reportingAgainMs as Long
+    if (again != null && now() - again < REPORTING_AGAIN_MS) return false
+    state.reportingAgainMs = now()
+    logInfo "no report for ${Math.round((now() - last) / 60000.0)} minutes although the plug answers; setting up reporting again"
+    applyReporting()
+    return true
+}
+
+/**
+ * Once a day: does the plug still have the power-on state this driver set? The Shelly app or the plug's web
+ * page can change it unnoticed. Reads 0006/0x4003 where the plug offers it, else asks over RPC, where an
+ * unreadable reply is dropped without a warning.
+ */
+private void checkPowerOnState() {
+    if (((state.plugSettings ?: [:]) as Map).initial_state == null) return
+    Long read = state.configReadMs as Long
+    if (read != null && now() - read < CONFIG_READ_EVERY_MS) return
+    state.configReadMs = now()
+    if (state.startUpOnOff == true && state.startUpWritable != false) sendZigbee(zigbee.readAttribute(0x0006, 0x4003))
+    else sendRpc("Switch.GetConfig", [id: 0], "config", null)
+}
+
+/** The power-on state the plug says it runs. Warns once; nothing is sent until the next Save Preferences or Configure. */
+private void comparePowerOnState(String actual) {
+    Map done = (state.plugSettings ?: [:]) as Map
+    String set = done.initial_state as String
+    if (set == null || set == actual) return
+    state.plugSettings = done.findAll { it.key != "initial_state" }
+    state.settingsSkip = (((state.settingsSkip ?: []) as List) + ["initial_state"]).unique()
+    logWarn "the plug's power-on state is ${actual}, not ${set} as this driver set it: it was changed outside Hubitat. Save Preferences sends the preference again"
 }
 
 /**
@@ -596,7 +669,7 @@ private String voltageLimitBlocker(Integer limit) {
 /** Why a settings write must not go on (its next chunk, its retry), or null: the preference moved on, or the load forbids the cutoff now. */
 private String retryBlocker(Map pending) {
     String key = pending.key as String
-    if (key == "bluetooth" || key == "wifi") return null
+    if (key == "bluetooth" || key == "wifi" || key == "config") return null
     if (pendingPlugSettings()[key] != pending.value) return "the preference changed in the meantime"
     if (key == "power_limit") return powerLimitBlocker(pending.value as Integer)
     if (key == "current_limit") return currentLimitBlocker(pending.value as Integer)
@@ -666,7 +739,7 @@ private void dropStalePending() {
         if (pending == null) return
         Long at = pending.at as Long
         if (at != null && now() - at <= seconds * 1000L) return
-        logWarn "forgetting a ${key == 'wifiPending' ? 'Wi-Fi' : 'settings'} write that never finished"
+        if (pending.key != "config") logWarn "forgetting a ${key == 'wifiPending' ? 'Wi-Fi' : 'settings'} write that never finished"
         state.remove(key)
         if (key == "wifiPending") WIFI_FRAMES.remove(device.deviceNetworkId as String)
     }
@@ -697,6 +770,7 @@ private void settingsOutcome(String key, value, String result, String detail, bo
         state.plugSettings = ((state.plugSettings ?: [:]) as Map) + [(key): value]
         if (CUTOFF_KEYS[key]) state[CUTOFF_KEYS[key] as String] = value     // outlives Configure: the plug keeps running it
         if (key == "bluetooth") sendEvent(name: "bluetooth", value: value)
+        if (key == "initial_state") sendEvent(name: "powerOnState", value: value)
         logInfo text
     } else {
         logWarn text
@@ -737,7 +811,10 @@ private void sendRpc(String method, Map params, String key, value, int attempt =
     // src on this plug (src is 27 characters), so the opening alone tells result from error (judgeRpcReply).
     int id = sameId != null ? sameId : (((state.rpcId ?: 0) as int) % 9) + 1
     state.rpcId = id
-    byte[] bytes = JsonOutput.toJson([id: id, method: method, params: params]).getBytes("UTF-8")
+    // A config read's second try carries a text id, which the plug echoes: it moves the reply along by 26 bytes, so that a
+    // value cut by the 4 bytes Hubitat drops from every 50 is whole this time, whatever the plug's name (readConfigChunk).
+    def wireId = (key == "config" && attempt > 1) ? id.toString().padRight(CONFIG_LONG_ID, "-") : id
+    byte[] bytes = JsonOutput.toJson([id: wireId, method: method, params: params]).getBytes("UTF-8")
     List<String> chunks = []
     for (int off = 0; off < bytes.length; off += RPC_CHUNK_BYTES) {
         int n = Math.min(RPC_CHUNK_BYTES, bytes.length - off)
@@ -823,6 +900,10 @@ private void rpcResult(String result, String detail) {
     state.remove("rpcPending")
     unschedule("rpcPoll")
     unschedule("rpcTimeout")
+    if (pending.key == "config") {                                              // a read: nothing was written, nothing to report
+        logDebug "reading the plug's settings: ${result}${detail ? ' (' + detail + ')' : ''}"
+        return
+    }
     settingsOutcome(pending.key as String, pending.value, result, detail)
 }
 
@@ -887,6 +968,10 @@ private void handleRpcChunk(String text) {
         logDebug "RPC chunk before this request's first poll (a late or repeated answer to an earlier one), ignored: ${text}"
         return
     }
+    if (pending.key == "config") {
+        readConfigChunk(text)
+        return
+    }
     if (text.startsWith('{"id":')) {
         pending.head = text
     } else {
@@ -896,6 +981,16 @@ private void handleRpcChunk(String text) {
     state.rpcPending = pending
     if (!pending.head) logDebug "RPC reply tail before its opening: ${text}"
     judgeRpcReply()
+}
+
+/** One chunk of the plug's switch settings: used only if the power-on state stands in it whole, never pieced together. */
+private void readConfigChunk(String text) {
+    def found = text =~ /"initial_state"\s*:\s*"(off|on|restore_last|match_input)"/
+    if (!found.find()) return
+    String actual = found.group(1) == "restore_last" ? "previous" : found.group(1)
+    rpcResult("read", "power-on state ${actual}")
+    if (actual != "match_input") sendEvent(name: "powerOnState", value: actual)
+    comparePowerOnState(actual)
 }
 
 /**
@@ -1201,6 +1296,7 @@ def parse(String description) {
         parseWifi(descMap)
         return null
     }
+    if ((descMap.command as String)?.toUpperCase() == "0A" && cluster in REPORT_CLUSTERS) noteReport()
     if (descMap.attrId != null) {
         // A report or read response; the plug bundles attributes, so take every one of them.
         handleAttribute(cluster, descMap.attrId as String, descMap.encoding as String, descMap.value as String)
@@ -1537,6 +1633,12 @@ private void noteRx() {
     }
 }
 
+/** The plug reported on its own, unlike an answer to a read: its reporting works (restoreReporting). */
+private void noteReport() {
+    Long last = state.lastReportMs as Long
+    if (last == null || now() - last >= RX_STAMP_EVERY_MS) state.lastReportMs = now()
+}
+
 private void scheduleHousekeeping() {
     unschedule("healthCheck")
     runEvery15Minutes("healthCheck")
@@ -1594,7 +1696,10 @@ private void handlePowerOnState(String hex) {
     if (device.currentValue("powerOnState") != v) logInfo "power-on state is ${v}"
     sendEvent(name: "powerOnState", value: v)
     Map pending = state.startUpPending as Map
-    if (pending == null) return
+    if (pending == null) {
+        if (state.startUpWritable != false) comparePowerOnState(v)
+        return
+    }
     if (pending.value == v) {
         state.remove("startUpPending")
         unschedule("startUpTimeout")
