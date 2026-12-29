@@ -102,13 +102,15 @@
  *                    plug is already on counts as verified only after it was seen to leave. Echoes of quickly
  *                    reversed switch commands stay digital. A limit or auto-off time with a fraction is not
  *                    sent. Runs single threaded (platform 2.2.9)
+ * 1.7.0  2026-12-29  One command wifiOnOff, with on and off to choose from, replaces wifiOn and wifiOff: one tile on
+ *                    the device page instead of two. A rule that ran either of them has to be changed to wifiOnOff
  */
 
 import groovy.json.JsonOutput
 import groovy.transform.Field
 import hubitat.zigbee.zcl.DataType
 
-static String driverVersion() { "1.6.0" }
+static String driverVersion() { "1.7.0" }
 
 metadata {
     definition(
@@ -147,8 +149,8 @@ metadata {
                                   description: "Bluetooth on the plug; the Shelly app needs it for Wi-Fi setup and firmware updates"]]
         command "setWifi", [[name: "network*", type: "STRING", description: "Wi-Fi network name (SSID)"],
                             [name: "password", type: "STRING", description: "Wi-Fi password, empty for an open network. Sent to the plug only; the driver does not log or store it"]]
-        command "wifiOn"
-        command "wifiOff"
+        command "wifiOnOff", [[name: "state", type: "ENUM", constraints: ["on", "off"],
+                               description: "Wi-Fi on the plug; on uses the network the plug has saved"]]
         command "sendSettings"
 
         // As the hub recorded them: joined on firmware 02000021 (no out clusters listed), and the
@@ -790,24 +792,19 @@ void setBluetooth(String onOff) {
 }
 
 /**
- * Turns the plug's Wi-Fi station back on through Shelly's RPC, with the network the plug has saved: nothing is typed
- * and no password is sent. A plug without a saved network needs setWifi. The relay is not touched.
+ * "on" or "off" (any case); anything else is refused and nothing is sent. Switches the plug's Wi-Fi station through
+ * Shelly's RPC (WiFi.SetConfig). "on" uses the network the plug has saved: no password is sent, and a plug without a
+ * saved network needs setWifi. "off" lets a plug given Wi-Fi for a firmware update drop it again. The relay is not
+ * touched.
  */
-void wifiOn() {
-    switchWifi(true)
-}
-
-/**
- * Turns the plug's Wi-Fi station off through Shelly's RPC, so a plug given Wi-Fi for a firmware update can drop it
- * again from Hubitat; wifiOn turns it back on. The relay is not touched.
- */
-void wifiOff() {
-    switchWifi(false)
-}
-
-private void switchWifi(boolean enable) {
+void wifiOnOff(String onOff) {
     migrateState()
-    String value = enable ? "on" : "off"
+    String value = onOff?.toString()?.trim()?.toLowerCase()
+    if (value != "on" && value != "off") {
+        logWarn "wifiOnOff ${onOff}: use on or off; nothing is sent"
+        sendEvent(name: "lastSettingsWrite", value: "Wi-Fi: not sent (use on or off)")
+        return
+    }
     dropStalePending()
     if (state.rpcPending != null || state.startUpPending != null) {
         settingsOutcome("wifi", value, "not sent", busyReason(), false)
@@ -819,7 +816,7 @@ private void switchWifi(boolean enable) {
     }
     logInfo "turning Wi-Fi ${value}"
     endVerification()
-    sendRpc("WiFi.SetConfig", [config: [sta: [enable: enable]]], "wifi", value)
+    sendRpc("WiFi.SetConfig", [config: [sta: [enable: value == "on"]]], "wifi", value)
 }
 
 private String busyReason() {
@@ -1297,7 +1294,7 @@ void rpcTimeout() {
                 pending.delivered == true, pending.partial == true || ((pending.out ?: 0) as int) > 0)
         return
     }
-    String again = pending.key == "bluetooth" ? "run setBluetooth again" : (pending.key == "wifi" ? "run ${pending.value == 'on' ? 'wifiOn' : 'wifiOff'} again".toString() : "run sendSettings to send it again")
+    String again = pending.key == "bluetooth" ? "run setBluetooth again" : (pending.key == "wifi" ? "run wifiOnOff again" : "run sendSettings to send it again")
     if (pending.delivered) rpcResult("unconfirmed", "no readable answer in ${attempts} tries; ${again}")
     else rpcStopped(pending, "the plug did not acknowledge the whole request in ${attempts} tries; ${again}")
 }
@@ -1561,7 +1558,7 @@ void setWifi(String network, String password = null) {
         return
     }
     if ((state.rpcPending as Map)?.key == "wifi") {                             // sent, or still being retried
-        wifiOutcome(network, "not sent", "wifiOn or wifiOff is still in progress; try again in a minute")
+        wifiOutcome(network, "not sent", "wifiOnOff is still in progress; try again in a minute")
         return
     }
     if (name.length < 1 || name.length > 32) {

@@ -145,6 +145,7 @@ class MetadataRecorder {
     List<String> capabilities = []
     Map<String, List> attributes = [:]
     List<String> commands = []
+    Map<String, List> commandArgs = [:]
     List<Map> fingerprints = []
     List<Map> inputs = []
 
@@ -156,7 +157,7 @@ class MetadataRecorder {
     }
     def capability(String name) { capabilities << name }
     def attribute(String name, String type, List values = null) { attributes[name] = [type, values] }
-    def command(String name, List args = null) { commands << name }
+    def command(String name, List args = null) { commands << name; commandArgs[name] = args }
     def fingerprint(Map m) { fingerprints << new LinkedHashMap(m) }
     def preferences(Closure c) {
         c.delegate = this

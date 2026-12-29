@@ -200,9 +200,10 @@ Besides on, off, refresh and configure:
   back. `lastSettingsWrite` reports success only when the plug is on the network you typed with a new
   address. Otherwise it says "not verified" and why. A plug that is already on a network of that name has
   to be seen leaving it first. If it stays connected, that says nothing about the password you typed.
-- **wifiOff** turns the plug's Wi-Fi off again, for example after a firmware update.
-- **wifiOn** turns it back on without typing anything, for a plug that has joined a network before. Shelly
-  does not document whether the plug keeps the password. If it does not join, use setWifi.
+- **wifiOnOff** turns the plug's Wi-Fi off, for example after a firmware update, or back on without typing
+  anything, for a plug that has joined a network before. Shelly does not document whether the plug keeps the
+  password. If it does not join, use setWifi. Before 1.7.0 these were two commands, wifiOn and wifiOff. A rule
+  that uses one of them has to be changed to wifiOnOff.
 
 The Wi-Fi commands concern the plug's first Wi-Fi network only, not the second one Shelly's app offers. One
 runs at a time: while one is under way, the next is refused and says so. After each of them `wifiStatus` and
@@ -222,7 +223,7 @@ Some plugs need two rounds, first to 2.0.3 and then to 2.2.2. If the second one 
 minutes and try again.
 
 Wi-Fi can stay on. One plug in testing, on firmware 2.0.1, kept dropping off Zigbee while its Wi-Fi was on.
-If yours does that, run **wifiOff**, and **wifiOn** when the next update is due.
+If yours does that, run **wifiOnOff** with off, and with on when the next update is due.
 
 ## Trips
 

@@ -47,7 +47,7 @@ def rpcWriteAck = [raw: "catchall", profileId: "C001", clusterId: "FC01", cluste
 // The hub stores state as JSON after a command or lifecycle call too, not only after a message or a job.
 def persistAfterCalls = { d ->
     int depth = 0
-    ["installed", "updated", "configure", "refresh", "on", "off", "identify", "setBluetooth", "setWifi", "wifiOn", "wifiOff",
+    ["installed", "updated", "configure", "refresh", "on", "off", "identify", "setBluetooth", "setWifi", "wifiOnOff",
      "sendSettings"].each { String name ->
         d.metaClass.respondsTo(d, name)*.parameterTypes*.collect { it.theClass }.unique().each { List types ->
             def real = d.metaClass.pickMethod(name, types as Class[])
@@ -1995,14 +1995,31 @@ check("plug settings: a reply to another request drops its length too, so it can
 
 // --------------------------------------------------------------------------- 1.5.0: auto-off timer, current and voltage limits, wifiOff
 
-check("metadata: 1.5.0 adds the auto-off, current limit and voltage limit preferences, empty by default, and the wifiOff command") {
+check("metadata: 1.5.0 adds the auto-off, current limit and voltage limit preferences, empty by default, and a Wi-Fi off command") {
     def d = newDriver()
     def md = d.metadataRecord
     ["autoOffSeconds", "currentLimitAmps", "voltageLimitVolts"].each { String name ->
         expect(md.inputNamed(name) != null && md.inputNamed(name).defaultValue == null, "${name}: ${md.inputNamed(name)}")
     }
     expect(md.inputNamed("autoOffSeconds").range == "0..86400" && md.inputNamed("currentLimitAmps").range == "1..15" && md.inputNamed("voltageLimitVolts").range == "100..300", "${md.inputs}")
-    expect(md.commands.contains("wifiOff"), "${md.commands}")
+    expect(md.commands.contains("wifiOnOff"), "${md.commands}")
+}
+check("metadata: one Wi-Fi tile with on and off to choose from, no separate wifiOn and wifiOff") {
+    def md = newDriver().metadataRecord
+    List args = md.commandArgs["wifiOnOff"]
+    expect(args?.size() == 1 && args[0].type == "ENUM" && args[0].constraints == ["on", "off"], "${args}")
+    expect(!md.commands.contains("wifiOn") && !md.commands.contains("wifiOff"), "${md.commands}")
+}
+check("wifiOnOff: on and off in any case, everything else is refused and nothing is sent") {
+    [null, "", "true", "toggle"].each { String bad ->
+        def d = newDriver()
+        d.wifiOnOff(bad)
+        expect(rpcRequests(d).isEmpty() && d.state.rpcPending == null, "${bad}: ${rpcRequests(d)}")
+        expect(d.lastValue("lastSettingsWrite") == "Wi-Fi: not sent (use on or off)" && d.logsMatching("WARN Test Plug: wifiOnOff").size() == 1, "${bad}: ${d.events} ${d.logLines}")
+    }
+    def d = newDriver()
+    d.wifiOnOff(" On ")
+    expect(rpcRequests(d) == ['{"id":1,"method":"WiFi.SetConfig","params":{"config":{"sta":{"enable":true}}}}'], "${rpcRequests(d)}")
 }
 
 check("metadata: 1.6.0 declares no power limit default, so a new install keeps the plug's own protection") {
@@ -2066,12 +2083,12 @@ check("trip: an off when the auto-off timer the driver set is due is logged as t
     expect(d.logsMatching("WARN Test Plug: switched itself off").size() == 2 && d.lastValue("tripCount") == 2, "an off 2 s after the on under 1986 W is a trip: ${d.logLines}")
 }
 
-check("wifiOff: sends WiFi.SetConfig with the station disabled, waits for another write, reads the Wi-Fi state back when accepted or unconfirmed") {
+check("wifiOnOff off: sends WiFi.SetConfig with the station disabled, waits for another write, reads the Wi-Fi state back when accepted or unconfirmed") {
     def d = newDriver()
-    d.wifiOff()
+    d.wifiOnOff("off")
     expect(rpcRequests(d) == ['{"id":1,"method":"WiFi.SetConfig","params":{"config":{"sta":{"enable":false}}}}'], "${rpcRequests(d)}")
     expect(d.logsMatching("INFO Test Plug: turning Wi-Fi off").size() == 1, "${d.logLines}")
-    d.wifiOff()
+    d.wifiOnOff("off")
     expect(rpcRequests(d).size() == 1 && d.lastValue("lastSettingsWrite") == "Wi-Fi off: not sent (another write is in progress; try again in a minute)", "${d.events}")
     d.advance(2_000)
     chunk(d, '{"id":1,"src":"shellyplugusg4-aabbcc000001","r')
@@ -2079,13 +2096,13 @@ check("wifiOff: sends WiFi.SetConfig with the station disabled, waits for anothe
     expect(d.state.wifiReadsLeft == 4 && d.dueAt.wifiRead == d.clockMs + 10_000, "the Wi-Fi state is read back: ${d.state} ${d.dueAt}")
     expect(d.state.settingsSkip == null, "a command is not a preference: ${d.state}")
     def t = newDriver()
-    t.wifiOff()
+    t.wifiOnOff("off")
     t.advance(50_000)
-    expect(t.lastValue("lastSettingsWrite") == "Wi-Fi off: unconfirmed (no readable answer in 2 tries; run wifiOff again)", "${t.events}")
-    expect(t.state.settingsSkip == null && t.state.wifiReadsLeft == 4 && t.dueAt.wifiRead == t.clockMs + 10_000, "read back after an unconfirmed wifiOff too, the plug may have run it: ${t.state} ${t.dueAt}")
+    expect(t.lastValue("lastSettingsWrite") == "Wi-Fi off: unconfirmed (no readable answer in 2 tries; run wifiOnOff again)", "${t.events}")
+    expect(t.state.settingsSkip == null && t.state.wifiReadsLeft == 4 && t.dueAt.wifiRead == t.clockMs + 10_000, "read back after an unconfirmed off too, the plug may have run it: ${t.state} ${t.dueAt}")
     def w = newDriver()
     w.setWifi("Home Net", "correct horse 42")
-    w.wifiOff()
+    w.wifiOnOff("off")
     expect(rpcRequests(w).isEmpty() && w.lastValue("lastSettingsWrite") == "Wi-Fi off: not sent (a Wi-Fi setup is still being sent; try again in a minute)", "${w.events}")
     [d, t, w].each { expect(it.zigbee.switchCommands.isEmpty(), "the relay is not touched") }
 }
@@ -2348,13 +2365,13 @@ check("trip: an off while the mains was within 2% of the voltage limit the plug 
     expect(n.logsMatching("WARN Test Plug: switched itself off").isEmpty(), "no limit, no overvoltage trip: ${n.logLines}")
 }
 
-check("wifiOff: refused while a setWifi setup is staged for a quiet channel, not only while it is being sent") {
+check("wifiOnOff off: refused while a setWifi setup is staged for a quiet channel, not only while it is being sent") {
     def q = newDriver()
     justWrote(q)
     expect(q.state.wifiBusyMs == q.clockMs, "positive control: a Wi-Fi write just went out: ${q.state}")
     q.setWifi("Home Net", "correct horse 42")
     expect(q.state.wifiPending != null && q.state.wifiPending.sent == 0 && q.dueAt.wifiStart != null, "staged, not sent: ${q.state.wifiPending} ${q.dueAt}")
-    q.wifiOff()
+    q.wifiOnOff("off")
     expect(rpcRequests(q).isEmpty() && q.lastValue("lastSettingsWrite") == "Wi-Fi off: not sent (a Wi-Fi setup is still being sent; try again in a minute)", "${q.events}")
     expect(q.zigbee.switchCommands.isEmpty(), "the relay is not touched")
 }
@@ -2624,25 +2641,25 @@ check("not answering: Save Preferences on a plug never heard from says so too") 
     expect(d.logsMatching(NOT_ANSWERING).size() == 1 && d.logsMatching("has not reported its units").isEmpty(), "${d.logLines}")
 }
 
-check("wifiOn: sends WiFi.SetConfig with only the station enabled, waits for another write, reads the Wi-Fi state back") {
+check("wifiOnOff on: sends WiFi.SetConfig with only the station enabled, waits for another write, reads the Wi-Fi state back") {
     def d = newDriver()
-    expect(d.metadataRecord.commands.any { it.toString().contains("wifiOn") }, "${d.metadataRecord.commands}")
-    d.wifiOn()
+    expect(d.metadataRecord.commands.contains("wifiOnOff"), "${d.metadataRecord.commands}")
+    d.wifiOnOff("on")
     expect(rpcRequests(d) == ['{"id":1,"method":"WiFi.SetConfig","params":{"config":{"sta":{"enable":true}}}}'], "no network name or password: ${rpcRequests(d)}")
     expect(d.logsMatching("INFO Test Plug: turning Wi-Fi on").size() == 1, "${d.logLines}")
-    d.wifiOn()
+    d.wifiOnOff("on")
     expect(rpcRequests(d).size() == 1 && d.lastValue("lastSettingsWrite") == "Wi-Fi on: not sent (another write is in progress; try again in a minute)", "${d.events}")
     d.advance(2_000)
     chunk(d, '{"id":1,"src":"shellyplugusg4-aabbcc000001","r')
     expect(d.lastValue("lastSettingsWrite") == "Wi-Fi on: accepted", "${d.events}")
     expect(d.state.wifiReadsLeft == 4 && d.dueAt.wifiRead == d.clockMs + 10_000, "the Wi-Fi state is read back: ${d.state} ${d.dueAt}")
     def t = newDriver()
-    t.wifiOn()
+    t.wifiOnOff("on")
     t.advance(50_000)
-    expect(t.lastValue("lastSettingsWrite") == "Wi-Fi on: unconfirmed (no readable answer in 2 tries; run wifiOn again)", "${t.events}")
+    expect(t.lastValue("lastSettingsWrite") == "Wi-Fi on: unconfirmed (no readable answer in 2 tries; run wifiOnOff again)", "${t.events}")
     def w = newDriver()
     w.setWifi("Home Net", "correct horse 42")
-    w.wifiOn()
+    w.wifiOnOff("on")
     expect(rpcRequests(w).isEmpty() && w.lastValue("lastSettingsWrite") == "Wi-Fi on: not sent (a Wi-Fi setup is still being sent; try again in a minute)", "${w.events}")
     [d, t, w].each { expect(it.zigbee.switchCommands.isEmpty(), "the relay is not touched") }
 }
@@ -2675,7 +2692,7 @@ check("1.6.0 preferences: Configure keeps what the plug confirmed; a Wi-Fi or Bl
     d.configure()
     d.advance(30_000)
     expect(d.state.plugSettings == [auto_off: 600], "Configure keeps it: ${d.state.plugSettings}")
-    d.wifiOn()
+    d.wifiOnOff("on")
     acceptRpc(d, 2)
     d.advance(60_000)
     d.setBluetooth("on")
@@ -2689,7 +2706,7 @@ check("1.6.0 preferences: a rejected radio command has no side effects") {
     d.installed()
     d.settings.autoOffSeconds = 600                                           // stored, never saved through updated()
     d.state.rpcPending = [id: 9, key: "config", at: d.clockMs]                // a write is in progress
-    d.wifiOn()
+    d.wifiOnOff("on")
     d.setBluetooth("on")
     d.state.remove("rpcPending")
     d.advance(10_000)
@@ -3078,10 +3095,10 @@ check("1.6.0 health: only the reporting that has gone quiet is set up again") {
     expect(d.zigbee.reportingFor(0x0702, 0x0000) != null && d.zigbee.switchCommands.isEmpty(), "${added}")
 }
 
-check("1.6.0 wifi: setWifi waits for a pending or retrying wifiOff or wifiOn") {
-    ["wifiOff", "wifiOn"].each { String cmd ->
+check("1.6.0 wifi: setWifi waits for a pending or retrying wifiOnOff") {
+    ["off", "on"].each { String cmd ->
         def d = newDriver()
-        d."$cmd"()
+        d.wifiOnOff(cmd)
         d.setWifi("Home Net", "correct horse 42")
         expect(wifiSent(d).isEmpty() && d.state.wifiPending == null, "${cmd}: ${wifiSent(d)}")
         d.advance(26_000)                                              // the RPC is retrying
@@ -3137,9 +3154,9 @@ check("1.6.0 wifi: a setup the plug never connects with is reported as not verif
     expect(d.state.wifiTarget == null && d.logsMatching("not verified").size() == 1, "${d.logLines}")
 }
 
-check("1.6.0 wifi: wifiOff is verified by a disconnected station") {
+check("1.6.0 wifi: Wi-Fi off is verified by a disconnected station") {
     def d = newDriver()
-    d.wifiOff(); acceptRpc(d, 1)
+    d.wifiOnOff("off"); acceptRpc(d, 1)
     d.advance(10_000)
     deliver(d, wifiStatusReply("got ip", "192.0.2.44"))
     expect(d.state.wifiTarget != null, "${d.state}")
@@ -3262,8 +3279,8 @@ check("1.6.0 relay: no recovery path switches the relay") {
     giveUnits(d, UNITS_020000FF); d.advance(120_000)
     d.advance(7_200_000); answersRead(d); d.healthCheck(); d.advance(200_000)
     d.setWifi("Home Net", "correct horse 42"); d.advance(120_000)
-    d.wifiOn(); d.advance(120_000)
-    d.wifiOff(); d.advance(120_000)
+    d.wifiOnOff("on"); d.advance(120_000)
+    d.wifiOnOff("off"); d.advance(120_000)
     d.setBluetooth("on"); d.advance(120_000)
     d.state.rpcPending = [key: "led", at: 0L]; d.healthCheck(); d.refresh(); d.advance(60_000)
     d.sendSettings(); d.advance(120_000)
@@ -3334,7 +3351,7 @@ check("1.6.0 preferences: neither Configure nor the outcome of a radio command s
     def d = newDriver()
     d.configure()
     expect(d.dueAt.applyPlugSettings == null, "Configure: ${d.dueAt}")
-    d.wifiOn()
+    d.wifiOnOff("on")
     acceptRpc(d, 1)
     d.state.remove("rpcPending")
     d.settingsOutcome("bluetooth", "on", "accepted", "")
@@ -3690,11 +3707,11 @@ check("1.6.0 wifi: that the plug left the network is remembered across the next 
 }
 
 check("1.6.0 radio: a successful Bluetooth or Wi-Fi command starts no saved setting that is still unsent") {
-    ["setBluetooth", "wifiOn", "wifiOff"].each { String command ->
+    ["setBluetooth", "on", "off"].each { String command ->
         def d = newDriver(powerLimitWatts: 500)
         knownPower(d, 0)
         d.state.wanted = [power_limit: 500]; d.state.prefSeen = [power_limit: 500]
-        if (command == "setBluetooth") d.setBluetooth("on") else d."${command}"()
+        if (command == "setBluetooth") d.setBluetooth("on") else d.wifiOnOff(command)
         shellySuccess(d)
         expect(d.lastValue("lastSettingsWrite")?.endsWith("accepted"), "${command} positive control: ${d.events}")
         d.advance(60_000)
