@@ -417,7 +417,8 @@ check("reporting: an out-of-range interval is clamped, a threshold never drops b
 check("reporting: units that change a threshold already sent schedule a new setup; the same units do not") {
     def d = newDriver()
     d.configure()
-    d.advance(8000)                                         // the plug did not answer: all fallbacks
+    deliver(d, frame("0006", "0000", "10", "00"))
+    d.advance(8000)                                         // the plug answers, but not about its units: all fallbacks
     giveUnits(d, [power: [1, 1]])                           // same as the fallback: nothing to redo
     expect(d.dueAt.applyReporting == null, "no re-apply for unchanged thresholds: ${d.dueAt}")
     giveUnits(d, [current: [1, 100]])                       // 0.05 A is now 5 raw, not 50
@@ -1325,6 +1326,7 @@ check("configure: a feature the plug reports after the reporting setup ran gets 
     def d = newDriver()
     giveUnits(d, UNITS_020000FF)
     d.configure()
+    deliver(d, frame("0006", "0000", "10", "00"))                                           // the plug is there
     d.advance(8_000)
     expect(!d.logLines.last().contains("lightLevel"), "not yet known: ${d.logLines.last()}")
     deliver(d, frame("FC21", "0000", "20", "01", null, "01"))                                // answered 12 s in
@@ -2470,6 +2472,119 @@ check("power-on state: an RPC write the plug accepted is shown as powerOnState")
     String reply = '{"id":1,"src":"shellyplugusg4-aabbccddeeff","result":{"restart_required":false}}'
     [0, 50].each { int at -> deliver(d, rpcReply(reply.substring(at, Math.min(at + 46, reply.length())), reply.length())) }
     expect(d.lastValue("lastSettingsWrite") == "power-on state off: accepted" && d.lastValue("powerOnState") == "off", "${d.events} ${d.logLines}")
+}
+
+// --------------------------------------------------------------------------- a plug that does not answer
+
+def NOT_ANSWERING = "WARN Test Plug: the plug does not answer"
+
+check("not answering: Configure on a silent plug gives one warning about the pairing, sets nothing up and marks it offline in about 3 minutes") {
+    def d = newDriver()
+    d.configure()
+    d.advance(7_999)
+    expect(d.logsMatching(NOT_ANSWERING).isEmpty(), "it gets 8 s to answer: ${d.logLines}")
+    d.advance(1)
+    expect(d.logsMatching(NOT_ANSWERING).size() == 1, "${d.logLines}")
+    expect(d.logsMatching("has not reported its units").isEmpty(), "not about the units: ${d.logLines}")
+    expect(d.zigbee.reportingFor(0x0B04, 0x050B) == null && d.logsMatching("reporting every").isEmpty(), "nothing is configured on a plug that is not there: ${d.logLines}")
+    d.advance(179_000)
+    expect(d.lastValue("healthStatus") != "offline", "three pings, a minute each: ${d.events}")
+    d.advance(2_000)
+    expect(d.lastValue("healthStatus") == "offline", "${d.events}")
+    expect(d.logsMatching(NOT_ANSWERING).size() == 1, "said once: ${d.logLines}")
+    expect(d.zigbee.switchCommands.isEmpty(), "the relay is not touched")
+}
+
+check("not answering: a plug that answers Configure is set up without the warning and stays online") {
+    def d = newDriver()
+    d.configure()
+    giveUnits(d, UNITS_020000FF)
+    d.advance(8_000)
+    expect(d.zigbee.reportingFor(0x0B04, 0x050B) != null, "reporting is set up")
+    d.advance(200_000)
+    expect(d.logsMatching(NOT_ANSWERING).isEmpty() && d.lastValue("healthStatus") == "online", "${d.logLines} ${d.events}")
+    expect(d.logsMatching("its setup continues").isEmpty(), "nothing to resume: ${d.logLines}")
+}
+
+check("not answering: network housekeeping (ZDO) is not an answer") {
+    def d = newDriver()
+    d.configure()
+    deliver(d, catchall("0000", "00", ["01", "2A", "1B"], "0000"))
+    d.advance(8_000)
+    expect(d.logsMatching(NOT_ANSWERING).size() == 1, "${d.logLines}")
+    deliver(d, catchall("0000", "00", ["02", "2A", "1B"], "0000"))
+    expect(d.dueAt.resumeSetup == null, "ZDO does not resume the setup: ${d.dueAt}")
+}
+
+check("not answering: when the plug answers late, its whole setup runs again by itself") {
+    def d = newDriver()
+    d.configure()
+    d.advance(200_000)
+    expect(d.lastValue("healthStatus") == "offline", "${d.events}")
+    d.zigbee.reads.clear()
+    deliver(d, frame("0006", "0000", "10", "00"))
+    expect(d.lastValue("healthStatus") == "online" && d.dueAt.resumeSetup == d.clockMs + 3_000, "${d.events} ${d.dueAt}")
+    d.advance(3_000)
+    expect(d.logsMatching("INFO Test Plug: the plug answers now, so its setup continues; the relay is not switched").size() == 1, "${d.logLines}")
+    expect(d.dueAt.applyReporting == d.clockMs + 8_000, "${d.dueAt}")
+    giveUnits(d, UNITS_020000FF)
+    d.advance(8_000)
+    expect(d.zigbee.reportingFor(0x0B04, 0x050B) != null, "reporting is set up now")
+    deliver(d, frame("0006", "0000", "10", "00"))
+    expect(d.dueAt.resumeSetup == null, "resumed once: ${d.dueAt}")
+    expect(d.logsMatching(NOT_ANSWERING).size() == 1 && d.zigbee.switchCommands.isEmpty(), "${d.logLines}")
+}
+
+check("not answering: an answer seconds after an earlier message still counts") {
+    def d = newDriver()
+    deliver(d, frame("0006", "0000", "10", "00"))           // stamps the last message, then not again for a minute
+    long before = d.state.lastRxMs as long
+    d.advance(5_000)
+    d.configure()
+    d.advance(1_000)
+    deliver(d, frame("0006", "0000", "10", "00"))
+    expect((d.state.lastRxMs as long) == before + 6_000, "stamped past the throttle: ${d.state.lastRxMs - before}")
+    d.advance(7_000)
+    expect(d.logsMatching(NOT_ANSWERING).isEmpty(), "${d.logLines}")
+}
+
+check("not answering: Configure on a plug that was heard minutes ago and is silent now says so") {
+    def d = newDriver()
+    deliver(d, frame("0006", "0000", "10", "00"))
+    d.advance(120_000)
+    d.configure()
+    d.advance(8_000)
+    expect(d.logsMatching(NOT_ANSWERING).size() == 1, "${d.logLines}")
+}
+
+check("not answering: Save Preferences on a plug never heard from says so too") {
+    def d = newDriver()
+    d.updated()
+    d.advance(10_000)                                       // 2 s, then 8 s for the units it asks for
+    expect(d.logsMatching(NOT_ANSWERING).size() == 1 && d.logsMatching("has not reported its units").isEmpty(), "${d.logLines}")
+}
+
+check("wifiOn: sends WiFi.SetConfig with only the station enabled, waits for another write, reads the Wi-Fi state back") {
+    def d = newDriver()
+    expect(d.metadataRecord.commands.any { it.toString().contains("wifiOn") }, "${d.metadataRecord.commands}")
+    d.wifiOn()
+    expect(rpcRequests(d) == ['{"id":1,"method":"WiFi.SetConfig","params":{"config":{"sta":{"enable":true}}}}'], "no network name or password: ${rpcRequests(d)}")
+    expect(d.logsMatching("INFO Test Plug: turning Wi-Fi on").size() == 1, "${d.logLines}")
+    d.wifiOn()
+    expect(rpcRequests(d).size() == 1 && d.lastValue("lastSettingsWrite") == "Wi-Fi on: not sent (another write is in progress; try again in a minute)", "${d.events}")
+    d.advance(2_000)
+    chunk(d, '{"id":1,"src":"shellyplugusg4-aabbcc000001","r')
+    expect(d.lastValue("lastSettingsWrite") == "Wi-Fi on: accepted", "${d.events}")
+    expect(d.state.wifiReadsLeft == 4 && d.dueAt.wifiRead == d.clockMs + 10_000, "the Wi-Fi state is read back: ${d.state} ${d.dueAt}")
+    def t = newDriver()
+    t.wifiOn()
+    t.advance(50_000)
+    expect(t.lastValue("lastSettingsWrite") == "Wi-Fi on: unconfirmed (no readable answer in 2 tries; run wifiOn again)", "${t.events}")
+    def w = newDriver()
+    w.setWifi("Home Net", "correct horse 42")
+    w.wifiOn()
+    expect(rpcRequests(w).isEmpty() && w.lastValue("lastSettingsWrite") == "Wi-Fi on: not sent (a Wi-Fi setup is still being sent; try again in a minute)", "${w.events}")
+    [d, t, w].each { expect(it.zigbee.switchCommands.isEmpty(), "the relay is not touched") }
 }
 
 // --------------------------------------------------------------------------- summary

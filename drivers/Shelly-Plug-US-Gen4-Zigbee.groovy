@@ -87,13 +87,17 @@
  *                    asked three times before the plug counts as offline; the plug's power-on state is read once a day
  *                    and a warning says when it was changed outside Hubitat; powerOnState also follows a power-on state
  *                    that was written over RPC (WOR-1748)
+ * 1.5.4  2026-12-29  A plug that answers nothing after Configure gets one warning with what to do about the pairing,
+ *                    not one per reading about its units, and counts as offline after about 3 minutes; its setup runs
+ *                    by itself once it answers. New command wifiOn: Wi-Fi back on with the network the plug has saved
+ *                    (WOR-1749)
  */
 
 import groovy.json.JsonOutput
 import groovy.transform.Field
 import hubitat.zigbee.zcl.DataType
 
-static String driverVersion() { "1.5.3" }
+static String driverVersion() { "1.5.4" }
 
 metadata {
     definition(
@@ -131,6 +135,7 @@ metadata {
                                   description: "Bluetooth on the plug; the Shelly app needs it for Wi-Fi setup and firmware updates"]]
         command "setWifi", [[name: "network*", type: "STRING", description: "Wi-Fi network name (SSID)"],
                             [name: "password", type: "STRING", description: "Wi-Fi password, empty for an open network. Sent to the plug only; the driver does not log or store it"]]
+        command "wifiOn"
         command "wifiOff"
 
         // As the hub recorded them: joined on firmware 02000021 (no out clusters listed), and the
@@ -304,6 +309,8 @@ List<String> configure() {
     log.info "${device.displayName}: configuring (driver ${driverVersion()}); the relay is not switched"
     migrateFromOtherDrivers()
     state.remove("fallbackWarned")
+    state.remove("setupMissed")
+    state.awaitingAnswer = true                       // until the plug answers anything (noteAnswer)
     keepConfirmedCutoff()                             // before the settings are forgotten
     ["plugSettings", "settingsSkip", "startUpOnOff", "startUpWritable", "powerFactorSupported", "lightLevelSupported", "wifiSupported"].each { state.remove(it) }
     try {
@@ -312,6 +319,10 @@ List<String> configure() {
         // nothing stored under that name
     }
     scheduleHousekeeping()
+    return setupReads()
+}
+
+private List<String> setupReads() {
     List<String> cmds = []
     cmds += zigbee.readAttribute(0x0000, 0x4000)      // software build, to notice a firmware change
     cmds += scaleReads()
@@ -320,6 +331,12 @@ List<String> configure() {
     runIn(8, "applyReporting")
     runIn(3, "wifiRead")                              // sent by the driver, not queued here: its Action 0 is timed (setWifi)
     return cmds
+}
+
+/** The plug answers after all: what Configure asked for was lost, so ask again. */
+void resumeSetup() {
+    logInfo "the plug answers now, so its setup continues; the relay is not switched"
+    sendZigbee(setupReads())
 }
 
 List<String> refresh() {
@@ -384,6 +401,10 @@ void healthCheck() {
         plugAnswers()
         return
     }
+    startPings()
+}
+
+private void startPings() {
     state.healthPingMs = now()
     state.healthPings = 1
     sendZigbee(ping())
@@ -475,6 +496,10 @@ void applyReporting() {
         runIn(8, "applyReporting")
         return
     }
+    if (state.awaitingAnswer == true || state.lastRxMs == null) {
+        notAnswering()
+        return
+    }
     Integer maxSec = reportMaxSecondsSetting()
     List<String> cmds = []
     cmds += zigbee.configureReporting(0x0006, 0x0000, DataType.BOOLEAN, 0, maxSec, 1)
@@ -502,6 +527,17 @@ void applyReporting() {
     logInfo "reporting every ${REPORT_MIN_SECONDS} to ${maxSec} s, on a change of ${shown.join(', ')}"
     cmds += refresh()
     sendZigbee(cmds)
+}
+
+/**
+ * The plug has answered nothing since the driver asked, so this is about the pairing and not about the units. Says so
+ * once and starts the health pings now, which mark the plug offline in about 3 minutes instead of up to 50. The
+ * setup would be lost on a silent plug: noteAnswer resumes it when the plug is heard.
+ */
+private void notAnswering() {
+    state.setupMissed = true
+    logWarn "the plug does not answer, so it has most likely dropped off the Zigbee network. Turn its Bluetooth off and pair it again in strict Zigbee 3.0 mode (the driver's README has the steps). Its setup continues by itself once it answers"
+    startPings()
 }
 
 // --------------------------------------------------------------------------- plug settings
@@ -581,21 +617,34 @@ void setBluetooth(String onOff) {
 }
 
 /**
- * Turns the plug's Wi-Fi station off through Shelly's RPC (WiFi.SetConfig), so a plug given Wi-Fi for a firmware
- * update can drop it again from Hubitat; setWifi turns it back on. The relay is not touched.
+ * Turns the plug's Wi-Fi station back on through Shelly's RPC, with the network the plug has saved: nothing is typed
+ * and no password is sent. A plug without a saved network needs setWifi. The relay is not touched.
+ */
+void wifiOn() {
+    switchWifi(true)
+}
+
+/**
+ * Turns the plug's Wi-Fi station off through Shelly's RPC, so a plug given Wi-Fi for a firmware update can drop it
+ * again from Hubitat; wifiOn turns it back on. The relay is not touched.
  */
 void wifiOff() {
+    switchWifi(false)
+}
+
+private void switchWifi(boolean enable) {
+    String value = enable ? "on" : "off"
     dropStalePending()
     if (state.rpcPending != null || state.startUpPending != null) {
-        settingsOutcome("wifi", "off", "not sent", "another write is in progress; try again in a minute", false)
+        settingsOutcome("wifi", value, "not sent", "another write is in progress; try again in a minute", false)
         return
     }
     if (state.wifiPending != null) {                                           // staged for a quiet channel, or being sent
-        settingsOutcome("wifi", "off", "not sent", "a Wi-Fi setup is still being sent; try again in a minute", false)
+        settingsOutcome("wifi", value, "not sent", "a Wi-Fi setup is still being sent; try again in a minute", false)
         return
     }
-    logInfo "turning Wi-Fi off"
-    sendRpc("WiFi.SetConfig", [config: [sta: [enable: false]]], "wifi", "off")
+    logInfo "turning Wi-Fi ${value}"
+    sendRpc("WiFi.SetConfig", [config: [sta: [enable: enable]]], "wifi", value)
 }
 
 /** Why a cutoff must not go out right now, or null: the plug draws near or above it, or its draw is unknown or old. */
@@ -890,7 +939,7 @@ void rpcTimeout() {
         sendRpc(pending.method as String, pending.params as Map, pending.key as String, pending.value, ((pending.attempt ?: 1) as int) + 1, pending.id as Integer)
         return
     }
-    String again = pending.key == "bluetooth" ? "run setBluetooth again" : (pending.key == "wifi" ? "run wifiOff again" : "Save Preferences sends it again")
+    String again = pending.key == "bluetooth" ? "run setBluetooth again" : (pending.key == "wifi" ? "run ${pending.value == 'on' ? 'wifiOn' : 'wifiOff'} again".toString() : "Save Preferences sends it again")
     rpcResult("unconfirmed", "no readable answer in ${RPC_ATTEMPTS} tries; ${again}")
 }
 
@@ -1287,6 +1336,7 @@ def parse(String description) {
         logDebug "ZDO ${descMap.clusterId} ${descMap.data}"
         return null
     }
+    noteAnswer()
     String cluster = ((descMap.cluster ?: descMap.clusterId) as String)?.toUpperCase()
     if (cluster == "FC01") {
         parseRpc(descMap)
@@ -1630,6 +1680,18 @@ private void noteRx() {
     if (last == null || now() - last >= RX_STAMP_EVERY_MS) state.lastRxMs = now()
     if (device.currentValue("healthStatus") != "online") {
         sendEvent(name: "healthStatus", value: "online", descriptionText: "${device.displayName} is online")
+    }
+}
+
+/** The plug sent more than network housekeeping (ZDO), which one also did that answered no read any more. */
+private void noteAnswer() {
+    if (state.awaitingAnswer == true) {
+        state.remove("awaitingAnswer")
+        state.lastRxMs = now()                        // past the throttle, so a ping sent since counts as answered
+    }
+    if (state.setupMissed == true) {
+        state.remove("setupMissed")
+        runIn(3, "resumeSetup")
     }
 }
 
