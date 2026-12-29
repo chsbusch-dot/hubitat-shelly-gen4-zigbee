@@ -160,8 +160,8 @@ metadata {
         input name: "powerOnState", type: "enum", title: "After a power cut, the plug turns",
               options: ["keep": "Keep the plug's own setting", "off": "Off", "on": "On (a heater comes back on by itself)", "previous": "Back to how it was"],
               defaultValue: "keep"
-        input name: "powerLimitWatts", type: "number", title: "Switch off above (W)", range: "100..1800", defaultValue: 1800,
-              description: "The plug switches itself OFF when the load draws more than this. 1800 W is the plug's maximum and its own default. Clear the field to keep the plug's own setting."
+        input name: "powerLimitWatts", type: "number", title: "Switch off above (W)", range: "100..1800",
+              description: "The plug switches itself OFF when the load draws more than this. Leave empty to keep the plug's own setting; 1800 W (resistive load) is the plug's rated maximum."
         input name: "autoOffSeconds", type: "number", title: "Switch off by itself after (s)", range: "0..86400",
               description: "The plug switches itself OFF this many seconds after each switch-on, from the hub or the button. 0 turns the timer off; leave empty to keep the plug's own setting."
         input name: "currentLimitAmps", type: "number", title: "Switch off above (A)", range: "1..15",
@@ -282,24 +282,32 @@ metadata {
 // What the "Shelly 1PM Gen 4 Zigbee Driver" leaves on a device that is moved to this driver.
 @Field static final List LEGACY_SETTINGS = ["powerCalibration", "voltageCalibration", "currentCalibration", "acFrequencyCalibration", "reportingInterval"]
 @Field static final List LEGACY_ATTRIBUTES = ["producedEnergy", "rpcStatus", "rpcResponse", "inputMode"]
-@Field static final List LEGACY_STATE = ["rpcJsonRequest", "rpcMachinePhase", "rpcMachineTries", "rpcRxAccum", "rpcRxBytesRead", "rpcRxTargetLen", "rpcRxText", "zclSeq", "scaleFirmware"]
+// state.schema: 2 = only a changed preference authorizes a write (state.prefSeen, state.wanted). Any of STATE_TRACES
+// without a schema means an earlier version of this driver has run on the device.
+@Field static final int STATE_SCHEMA = 2
+@Field static final List STATE_TRACES = ["firmware", "scale", "plugSettings", "settingsSkip", "cutoffWatts", "lastRxMs", "lastReportMs",
+                                         "lastWattsMs", "lastWatts", "rpcId", "onAtMs", "tripCount"]
+@Field static final List LEGACY_STATE = ["rpcJsonRequest", "rpcMachinePhase", "rpcMachineTries", "rpcRxAccum", "rpcRxBytesRead", "rpcRxTargetLen", "rpcRxText", "scaleFirmware"]
 
 // --------------------------------------------------------------------------- lifecycle
 
 void installed() {
     log.info "${device.displayName}: installed (driver ${driverVersion()})"
+    migrateState()
     sendEvent(name: "healthStatus", value: "unknown")
     scheduleHousekeeping()
 }
 
 void updated() {
     log.info "${device.displayName}: preferences saved (driver ${driverVersion()})"
+    migrateState(true)
     migrateFromOtherDrivers()
     keepConfirmedCutoff()
+    authorizeChangedPreferences()
     scheduleHousekeeping()
     runIn(2, "applyReporting")
     state.remove("prevWatts")                                               // 1.4.3 kept one earlier reading; watts keeps a few
-    // After the reporting setup's radio traffic; only settings the user filled in are ever sent.
+    // After the reporting setup's radio traffic; only values the user changed are ever sent.
     state.remove("settingsSkip")
     runIn(30, "applyPlugSettings")
 }
@@ -307,12 +315,14 @@ void updated() {
 /** Reads the plug's units, then sets up reporting from them. Never switches the relay. */
 List<String> configure() {
     log.info "${device.displayName}: configuring (driver ${driverVersion()}); the relay is not switched"
+    migrateState()
     migrateFromOtherDrivers()
     state.remove("fallbackWarned")
     state.remove("setupMissed")
     state.awaitingAnswer = true                       // until the plug answers anything (noteAnswer)
-    keepConfirmedCutoff()                             // before the settings are forgotten
-    ["plugSettings", "settingsSkip", "startUpOnOff", "startUpWritable", "powerFactorSupported", "lightLevelSupported", "wifiSupported"].each { state.remove(it) }
+    keepConfirmedCutoff()
+    // What the plug confirmed stays: Configure never authorizes or repeats a settings write.
+    ["startUpOnOff", "startUpWritable", "powerFactorSupported", "lightLevelSupported", "wifiSupported"].each { state.remove(it) }
     try {
         device.deleteCurrentState("bluetooth")        // what the driver last sent, not what a reset plug has
     } catch (Exception ignored) {
@@ -340,6 +350,7 @@ void resumeSetup() {
 }
 
 List<String> refresh() {
+    migrateState()
     logDebug "refresh()"
     List<String> cmds = []
     cmds += zigbee.readAttribute(0x0006, 0x0000)
@@ -354,6 +365,7 @@ List<String> refresh() {
 }
 
 List<String> on() {
+    migrateState()
     logDebug "on()"
     state.pendingSwitch = [value: "on", at: now()]
     markTimerStart()                                                            // the plug restarts its auto-off timer on every on
@@ -361,6 +373,7 @@ List<String> on() {
 }
 
 List<String> off() {
+    migrateState()
     logDebug "off()"
     state.pendingSwitch = [value: "off", at: now()]
     return zigbee.off()
@@ -395,6 +408,7 @@ void logsOff() {
  * went "offline" 8 times in three days that way under 1.0.0, back online within seconds each time.
  */
 void healthCheck() {
+    migrateState()
     Long last = state.lastRxMs as Long
     long timeoutMs = healthTimeoutSeconds() * 1000L
     if (last != null && now() - last <= timeoutMs) {
@@ -551,6 +565,7 @@ private void notAnswering() {
  * is not retried until the next Save Preferences.
  */
 void applyPlugSettings() {
+    migrateState()
     dropStalePending()
     if (state.rpcPending != null || state.startUpPending != null) {
         runIn(30, "applyPlugSettings")                 // one write at a time
@@ -604,6 +619,7 @@ private Map switchConfig(String key, value) {
  * The relay is not touched.
  */
 void setBluetooth(String onOff) {
+    migrateState()
     String v = onOff?.toString()?.toLowerCase() == "off" ? "off" : "on"
     dropStalePending()
     if (state.rpcPending != null || state.startUpPending != null) {
@@ -633,6 +649,7 @@ void wifiOff() {
 }
 
 private void switchWifi(boolean enable) {
+    migrateState()
     String value = enable ? "on" : "off"
     dropStalePending()
     if (state.rpcPending != null || state.startUpPending != null) {
@@ -726,24 +743,70 @@ private String retryBlocker(Map pending) {
     return null
 }
 
-/** Preferences that differ from what the plug accepted, minus those already refused this round. */
+/** Changed preferences the plug has not confirmed yet, minus those already refused this round. */
 private Map pendingPlugSettings() {
-    Map wanted = [:]
-    String onState = settings?.powerOnState as String
-    if (onState && RPC_INITIAL_STATE[onState]) wanted.initial_state = onState
-    BigDecimal limit = toDecimal(settings?.powerLimitWatts)
-    if (limit > 0) wanted.power_limit = Math.max(POWER_LIMIT_MIN, Math.min(PLUG_MAX_WATTS, limit.intValue()))
-    def autoOff = settings?.autoOffSeconds
-    if (autoOff != null && autoOff.toString().trim()) wanted.auto_off = Math.max(0, Math.min(AUTO_OFF_MAX_SECONDS, toDecimal(autoOff).intValue()))   // 0 = timer off
-    BigDecimal amps = toDecimal(settings?.currentLimitAmps)
-    if (amps > 0) wanted.current_limit = Math.max(1, Math.min(PLUG_MAX_AMPS, amps.intValue()))
-    BigDecimal volts = toDecimal(settings?.voltageLimitVolts)
-    if (volts > 0) wanted.voltage_limit = Math.max(VOLTAGE_LIMIT_MIN, Math.min(VOLTAGE_LIMIT_MAX, volts.intValue()))
-    Map leds = ledSettings()
-    if (leds) wanted.led = leds
+    Map wanted = (state.wanted ?: [:]) as Map
     Map done = (state.plugSettings ?: [:]) as Map
     List skip = (state.settingsSkip ?: []) as List
-    return wanted.findAll { k, v -> done[k] != v && !skip.contains(k) }
+    Map current = preferenceValues(false)                        // never a value the preference no longer shows
+    return wanted.findAll { k, v -> current[k] == v && done[k] != v && !skip.contains(k) }
+}
+
+/** What the preferences ask of the plug; an empty one is left out, and so is a malformed or out-of-range one. */
+private Map preferenceValues(boolean warn) {
+    Map values = [:]
+    String onState = settings?.powerOnState as String
+    if (onState && RPC_INITIAL_STATE[onState]) values.initial_state = onState
+    numberPreference(values, "power_limit", "powerLimitWatts", POWER_LIMIT_MIN, PLUG_MAX_WATTS, warn)
+    numberPreference(values, "auto_off", "autoOffSeconds", 0, AUTO_OFF_MAX_SECONDS, warn)        // 0 = timer off
+    numberPreference(values, "current_limit", "currentLimitAmps", 1, PLUG_MAX_AMPS, warn)
+    numberPreference(values, "voltage_limit", "voltageLimitVolts", VOLTAGE_LIMIT_MIN, VOLTAGE_LIMIT_MAX, warn)
+    Map leds = ledSettings()
+    if (leds) values.led = leds
+    return values
+}
+
+private void numberPreference(Map values, String key, String name, int min, int max, boolean warn) {
+    String text = settings?.get(name)?.toString()?.trim()
+    if (!text) return
+    BigDecimal number = text.isBigDecimal() ? new BigDecimal(text) : null
+    if (number == null || number < min || number > max) {
+        if (warn) logWarn "${name} = ${text} is not a number from ${min} to ${max}: ignored, the plug keeps its setting"
+        return
+    }
+    values[key] = number.intValue()
+}
+
+/** Authorizes a write for each preference that differs from the last one seen; called by updated() only. */
+private void authorizeChangedPreferences() {
+    Map seen = (state.prefSeen ?: [:]) as Map
+    Map current = preferenceValues(true)
+    Map wanted = ((state.wanted ?: [:]) as Map).findAll { k, v -> current.containsKey(k) }
+    current.each { k, v -> if (seen[k] != v) wanted[k] = v }
+    state.wanted = wanted
+    state.prefSeen = current
+}
+
+/**
+ * Once per device, from whichever entry point runs first: what an earlier version stored becomes the baseline and
+ * nothing is sent for it. On a Save (saving) a value that differs from one the plug confirmed counts as changed.
+ */
+private void migrateState(boolean saving = false) {
+    if (state.schema == STATE_SCHEMA) return
+    boolean ranBefore = STATE_TRACES.any { state.get(it) != null }
+    state.schema = STATE_SCHEMA
+    if (!ranBefore) return                                            // a new device: whatever gets saved is a change
+    keepConfirmedCutoff()
+    Map current = preferenceValues(false)
+    Map confirmed = [:]
+    current.each { k, v ->
+        def c = confirmedSetting(k as String)
+        if (c != null) confirmed[k] = c
+    }
+    state.wanted = current.findAll { k, v -> confirmed[k] == v }
+    state.prefSeen = current.findAll { k, v -> !saving || !confirmed.containsKey(k) || confirmed[k] == v }
+    List kept = current.findAll { k, v -> confirmed[k] != v && state.prefSeen.containsKey(k) }.collect { k, v -> settingLabel(k as String, v) }
+    if (kept) logWarn "upgrade: preferences the plug has not confirmed are kept as they are and not sent: ${kept.join(', ')}. Change one and save to send it"
 }
 
 /** The PLUGS_UI "leds" settings the preferences ask for; empty when every LED preference says keep. */
@@ -811,7 +874,7 @@ private void startUpRefused(String detail) {
     settingsOutcome("initial_state", pending.value, "refused", "${detail}; trying RPC", false)
 }
 
-/** Records one setting's outcome and moves on to the next pending setting, if any. */
+/** Records one outcome and, after a preference write, moves on to the next pending setting. */
 private void settingsOutcome(String key, value, String result, String detail, boolean skipOnFail = true) {
     String what = settingLabel(key, value)
     String text = "${what}: ${result}${detail ? ' (' + detail + ')' : ''}"
@@ -833,7 +896,7 @@ private void settingsOutcome(String key, value, String result, String detail, bo
         runIn(10, "wifiRead")
     }
     sendEvent(name: "lastSettingsWrite", value: text)
-    runIn(2, "applyPlugSettings")
+    if (key != "bluetooth" && key != "wifi") runIn(2, "applyPlugSettings")     // a radio command never starts a settings write
 }
 
 /** How a plug setting is named in log lines and lastSettingsWrite. */
@@ -1328,6 +1391,7 @@ private static String textRecord(int id, byte[] b) {
 // --------------------------------------------------------------------------- parse
 
 def parse(String description) {
+    migrateState()
     noteRx()
     Map descMap = zigbee.parseDescriptionAsMap(description)
     logDebug "parse: ${description} -> ${descMap}"

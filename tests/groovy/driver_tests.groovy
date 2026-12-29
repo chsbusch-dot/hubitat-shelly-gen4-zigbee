@@ -465,7 +465,7 @@ check("migration: the 1PM driver's calibration workaround is removed, with a war
     expect(!d.settings.containsKey("powerCalibration") && !d.settings.containsKey("currentCalibration"), "gone from settings: ${d.settings}")
     List w = d.logsMatching("left by the previous driver")
     expect(w.size() == 2 && w.any { it.contains("powerCalibration = 9900") } && w.any { it.contains("currentCalibration = -90") }, "warned for the two non-zero: ${w}")
-    expect(!d.state.keySet().any { it.startsWith("rpc") } && d.state.zclSeq != 71, "RPC state cleared; zclSeq restarts with this driver's own frames: ${d.state}")
+    expect(!d.state.keySet().any { it.startsWith("rpc") } && d.state.zclSeq == 71, "RPC state cleared; the frame sequence number in use is kept: ${d.state}")
     expect(d.device.deletedStates.containsAll(["rpcStatus", "rpcResponse", "producedEnergy", "inputMode"]), "stale attributes deleted: ${d.device.deletedStates}")
     giveUnits(d, UNITS_020000FF)
     deliver(d, frame("0B04", "050B", "29", hex(1028, 4)))
@@ -890,12 +890,13 @@ check("plug settings: a second apply while a write is in flight waits for it") {
     expect(rpcRequests(d).size() == 1 && d.dueAt.applyPlugSettings == d.clockMs + 30_000, "still one request, retried in 30 s: ${rpcRequests(d)} ${d.dueAt}")
 }
 
-check("plug settings: the limit is clamped to 100..1800 W and never set below what the plug is drawing") {
-    [[50, 100], [5000, 1800]].each { List io ->
-        def d = newDriver(powerLimitWatts: io[0])
+check("plug settings: a limit outside 100..1800 W or malformed is ignored with a warning, and never set below what the plug is drawing") {
+    [50, 5000, 0, "1,500", "lots"].each { def bad ->
+        def d = newDriver(powerLimitWatts: bad)
         knownPower(d, 0)
         d.updated(); d.advance(30_000)
-        expect(rpcRequests(d) == ['{"id":1,"method":"Switch.SetConfig","params":{"id":0,"config":{"power_limit":' + io[1] + '}}}'], "${io}: ${rpcRequests(d)}")
+        expect(rpcRequests(d).isEmpty(), "${bad}: ${rpcRequests(d)}")
+        expect(d.logsMatching("WARN Test Plug: powerLimitWatts = ${bad} is not a number from 100 to 1800").size() == 1, "${bad}: ${d.logLines}")
     }
     def h = newDriver(powerLimitWatts: 1200)
     giveUnits(h, UNITS_020000FF)
@@ -1503,7 +1504,7 @@ check("switch: a report that is neither 00 nor 01 is ignored") {
     expect(d.logsMatching("switch: FF is not an on/off value, ignored").size() == 1, "${d.logLines}")
 }
 
-check("plug settings: the RPC id wraps from 9 to 1; Configure forgets what the plug accepted but keeps the cutoff it runs") {
+check("plug settings: the RPC id wraps from 9 to 1; Configure keeps what the plug accepted") {
     def d = newDriver(powerLimitWatts: 1500)
     knownPower(d, 0)
     d.state.rpcId = 9
@@ -1512,7 +1513,7 @@ check("plug settings: the RPC id wraps from 9 to 1; Configure forgets what the p
     chunk(d, '{"id":1,"src":"shellyplugusg4-aabbcc000001","r')
     expect(d.state.plugSettings == [power_limit: 1500], "${d.state}")
     d.configure()
-    expect(d.state.plugSettings == null && d.state.startUpOnOff == null && d.state.cutoffWatts == 1500, "sent again, judged against 1500 W meanwhile: ${d.state}")
+    expect(d.state.plugSettings == [power_limit: 1500] && d.state.startUpOnOff == null && d.state.cutoffWatts == 1500, "not sent again: ${d.state}")
 }
 
 check("trip: plug A's sequence of 2026-10-13 19:10 (on, 1986 W, off 2 s later by the plug) counts as a trip") {
@@ -1758,7 +1759,7 @@ check("configure: keeps the cutoff the plug confirmed, so a trip after Configure
     chunk(d, '{"id":1,"src":"shellyplugusg4-aabbcc000001","r')
     expect(d.state.plugSettings == [power_limit: 500] && d.state.cutoffWatts == 500, "${d.state}")
     d.configure()
-    expect(d.state.plugSettings == null && d.state.cutoffWatts == 500, "the plug still runs 500 W: ${d.state}")
+    expect(d.state.plugSettings == [power_limit: 500] && d.state.cutoffWatts == 500, "the plug still runs 500 W: ${d.state}")
     d.on(); d.advance(500); deliver(d, frame("0006", "0000", "10", "01"))
     deliver(d, frame("0B04", "050B", "29", hex(600, 4)))
     d.advance(60_000); deliver(d, frame("0006", "0000", "10", "00"))
@@ -1857,7 +1858,7 @@ check("upgrade from 1.4.3: the last reading counts for a trip before the first n
     giveUnits(e, UNITS_020000FF)
     e.state.plugSettings = [power_limit: 500]                                                // 1.4.3 confirmed 500 W, no cutoffWatts yet
     e.configure()
-    expect(e.state.plugSettings == null && e.state.cutoffWatts == 500, "${e.state}")
+    expect(e.state.plugSettings == [power_limit: 500] && e.state.cutoffWatts == 500, "${e.state}")
     e.on(); e.advance(500); deliver(e, frame("0006", "0000", "10", "01"))
     deliver(e, frame("0B04", "050B", "29", hex(600, 4)))
     e.advance(60_000); deliver(e, frame("0006", "0000", "10", "00"))
@@ -1946,24 +1947,15 @@ check("metadata: 1.5.0 adds the auto-off, current limit and voltage limit prefer
     expect(md.commands.contains("wifiOff"), "${md.commands}")
 }
 
-check("metadata: 1.5.2 defaults the power limit preference to 1800 W, the plug's maximum, with its range unchanged") {
+check("metadata: 1.6.0 declares no power limit default, so a new install keeps the plug's own protection") {
     def d = newDriver()
     def md = d.metadataRecord
-    expect(md.inputNamed("powerLimitWatts").defaultValue == 1800 && md.inputNamed("powerLimitWatts").range == "100..1800", "${md.inputNamed('powerLimitWatts')}")
-    expect(d.settings.powerLimitWatts == 1800, "${d.settings}")
-    d.updated()                                                             // the first save of a new install
-    d.advance(30_000)
-    expect(rpcRequests(d) == ['{"id":1,"method":"Switch.SetConfig","params":{"id":0,"config":{"power_limit":1800}}}'], "the default goes out without a power reading, alone: ${rpcRequests(d)}")
-    d.advance(2_000)
-    chunk(d, '{"id":1,"src":"shellyplugusg4-aabbcc000001","r')
-    expect(d.lastValue("lastSettingsWrite") == "power limit 1800 W: accepted" && d.state.plugSettings == [power_limit: 1800] && d.state.cutoffWatts == 1800, "${d.events} ${d.state}")
-    d.updated()
-    d.advance(30_000)
-    expect(rpcRequests(d).size() == 1, "a second save sends nothing new: ${rpcRequests(d)}")
-    expect(d.zigbee.switchCommands.isEmpty(), "the relay is not touched")
+    expect(md.inputNamed("powerLimitWatts").defaultValue == null && md.inputNamed("powerLimitWatts").range == "100..1800", "${md.inputNamed('powerLimitWatts')}")
+    expect(md.inputNamed("powerLimitWatts").description.contains("1800 W (resistive load)"), "${md.inputNamed('powerLimitWatts')}")
+    expect(!d.settings.containsKey("powerLimitWatts"), "${d.settings}")
 }
 
-check("plug settings: the auto-off timer goes out as auto_off plus its delay, 0 turns it off, empty leaves the plug alone, the delay is clamped to a day") {
+check("plug settings: the auto-off timer goes out as auto_off plus its delay, 0 turns it off, empty leaves the plug alone, a delay beyond a day is ignored") {
     def d = newDriver(powerLimitWatts: null, autoOffSeconds: 600)
     d.updated()
     d.advance(30_000)
@@ -1985,7 +1977,7 @@ check("plug settings: the auto-off timer goes out as auto_off plus its delay, 0 
     def c = newDriver(powerLimitWatts: null, autoOffSeconds: 90000)
     c.updated()
     c.advance(30_000)
-    expect(rpcRequests(c) == ['{"id":1,"method":"Switch.SetConfig","params":{"id":0,"config":{"auto_off":true,"auto_off_delay":86400}}}'], "clamped to a day: ${rpcRequests(c)}")
+    expect(rpcRequests(c).isEmpty() && c.logsMatching("autoOffSeconds = 90000 is not a number from 0 to 86400").size() == 1, "${rpcRequests(c)} ${c.logLines}")
     [d, e, c].each { expect(it.zigbee.switchCommands.isEmpty(), "the relay is not touched") }
 }
 
@@ -2066,11 +2058,15 @@ check("plug settings: a current limit is held back under a load near it or witho
     def c = newDriver(powerLimitWatts: null, currentLimitAmps: 20)
     c.updated()
     c.advance(30_000)
-    expect(rpcRequests(c) == ['{"id":1,"method":"Switch.SetConfig","params":{"id":0,"config":{"current_limit":15}}}'], "15 A is the plug's maximum: ${rpcRequests(c)}")
+    expect(rpcRequests(c).isEmpty() && c.logsMatching("currentLimitAmps = 20 is not a number from 1 to 15").size() == 1, "20 A is over the plug's maximum: ${rpcRequests(c)} ${c.logLines}")
+    def m = newDriver(powerLimitWatts: null, currentLimitAmps: 15)
+    m.updated()
+    m.advance(30_000)
+    expect(rpcRequests(m) == ['{"id":1,"method":"Switch.SetConfig","params":{"id":0,"config":{"current_limit":15}}}'], "15 A needs no reading: ${rpcRequests(m)}")
     [d, n, s, c].each { expect(it.zigbee.switchCommands.isEmpty(), "the relay is not touched") }
 }
 
-check("plug settings: a voltage limit is held back while the mains is within 5% of it, without a reading or with a stale one, sent otherwise, and clamped to 100 to 300 V") {
+check("plug settings: a voltage limit is held back while the mains is within 5% of it, without a reading or with a stale one, sent otherwise, and ignored outside 100 to 300 V") {
     def d = newDriver(powerLimitWatts: null, voltageLimitVolts: 110)
     giveUnits(d, UNITS_020000FF)
     deliver(d, frame("0B04", "0505", "21", hex(11440, 4)))
@@ -2108,13 +2104,13 @@ check("plug settings: a voltage limit is held back while the mains is within 5% 
     deliver(c, frame("0B04", "0505", "21", hex(11440, 4)))
     c.updated()
     c.advance(30_000)
-    expect(rpcRequests(c) == ['{"id":1,"method":"Switch.SetConfig","params":{"id":0,"config":{"voltage_limit":300}}}'], "clamped to 300 V: ${rpcRequests(c)}")
+    expect(rpcRequests(c).isEmpty() && c.logsMatching("voltageLimitVolts = 500 is not a number from 100 to 300").size() == 1, "over 300 V: ${rpcRequests(c)} ${c.logLines}")
     def l = newDriver(powerLimitWatts: null, voltageLimitVolts: 50)
     giveUnits(l, UNITS_020000FF)
     deliver(l, frame("0B04", "0505", "21", hex(11440, 4)))
     l.updated()
     l.advance(30_000)
-    expect(rpcRequests(l).isEmpty() && l.lastValue("lastSettingsWrite") == "voltage limit 100 V: not sent (the mains is at 114.4 V and the plug would switch itself off at 100 V)", "clamped to 100 V, then held back: ${l.events}")
+    expect(rpcRequests(l).isEmpty() && l.logsMatching("voltageLimitVolts = 50 is not a number from 100 to 300").size() == 1, "${rpcRequests(l)} ${l.logLines}")
     [d, n, o, s, m, c, l].each { expect(it.zigbee.switchCommands.isEmpty(), "the relay is not touched") }
 }
 
@@ -2205,7 +2201,7 @@ check("trip: the auto-off timer is judged from the latest switch-on and the dela
     def h = timerOn(600, 1)
     h.advance(100_000)
     h.configure()
-    expect(h.state.autoOffSeconds == 600 && !(h.state.plugSettings?.auto_off), "kept beside the settings: ${h.state}")
+    expect(h.state.autoOffSeconds == 600 && h.state.plugSettings?.auto_off == 600, "kept: ${h.state}")
     h.advance(499_500)
     deliver(h, frame("0006", "0000", "10", "00"))
     expect(h.logsMatching(timer600).size() == 1, "${h.logLines}")
@@ -2585,6 +2581,113 @@ check("wifiOn: sends WiFi.SetConfig with only the station enabled, waits for ano
     w.wifiOn()
     expect(rpcRequests(w).isEmpty() && w.lastValue("lastSettingsWrite") == "Wi-Fi on: not sent (a Wi-Fi setup is still being sent; try again in a minute)", "${w.events}")
     [d, t, w].each { expect(it.zigbee.switchCommands.isEmpty(), "the relay is not touched") }
+}
+
+// --------------------------------------------------------------------------- 1.6.0 preference sync
+
+// Answers the request with this id with a success opening, on the first poll.
+def acceptRpc = { d, int id ->
+    d.advance(2_000)
+    chunk(d, '{"id":' + id + ',"src":"shellyplugusg4-aabbcc000001","r')
+}
+
+check("1.6.0 preferences: a first Save with untouched defaults sends the plug nothing") {
+    def d = newDriver()
+    d.installed()
+    d.updated()
+    d.advance(120_000)
+    expect(rpcRequests(d).isEmpty() && d.zigbee.writes.isEmpty(), "${rpcRequests(d)} ${d.zigbee.writes}")
+    expect(d.zigbee.switchCommands.isEmpty(), "the relay is not touched")
+}
+
+check("1.6.0 preferences: Configure keeps what the plug confirmed; a Wi-Fi or Bluetooth command sends no settings") {
+    def d = newDriver(autoOffSeconds: 600)
+    d.installed()
+    d.updated()
+    d.advance(30_000)
+    acceptRpc(d, 1)
+    d.advance(30_000)
+    expect(rpcRequests(d).size() == 1 && d.state.plugSettings == [auto_off: 600], "${rpcRequests(d)} ${d.state}")
+    d.configure()
+    d.advance(30_000)
+    expect(d.state.plugSettings == [auto_off: 600], "Configure keeps it: ${d.state.plugSettings}")
+    d.wifiOn()
+    acceptRpc(d, 2)
+    d.advance(60_000)
+    d.setBluetooth("on")
+    acceptRpc(d, 3)
+    d.advance(60_000)
+    expect(rpcRequests(d).size() == 3 && !rpcRequests(d).drop(1).any { it.contains("Switch.SetConfig") }, "${rpcRequests(d)}")
+}
+
+check("1.6.0 preferences: a rejected radio command has no side effects") {
+    def d = newDriver()
+    d.installed()
+    d.settings.autoOffSeconds = 600                                           // stored, never saved through updated()
+    d.state.rpcPending = [id: 9, key: "config", at: d.clockMs]                // a write is in progress
+    d.wifiOn()
+    d.setBluetooth("on")
+    d.state.remove("rpcPending")
+    d.advance(10_000)
+    expect(rpcRequests(d).isEmpty() && d.dueAt.applyPlugSettings == null, "${rpcRequests(d)} ${d.dueAt}")
+}
+
+check("1.6.0 preferences: only a changed value is sent; a failed one is retried on the next Save only") {
+    def d = newDriver(autoOffSeconds: 600)
+    d.installed()
+    d.updated()
+    d.advance(100_000)                                                        // two tries, no reply
+    expect(rpcRequests(d).size() == 2, "${rpcRequests(d)}")
+    d.configure()
+    d.advance(100_000)
+    expect(rpcRequests(d).size() == 2, "Configure does not retry: ${rpcRequests(d)}")
+    d.updated()
+    d.advance(30_000)
+    expect(rpcRequests(d).size() == 3, "a Save retries: ${rpcRequests(d)}")
+    acceptRpc(d, 2)
+    d.advance(30_000)
+    d.updated()
+    d.advance(60_000)
+    expect(rpcRequests(d).size() == 3, "an unchanged Save sends nothing: ${rpcRequests(d)}")
+    d.settings.autoOffSeconds = 900
+    d.updated()
+    d.advance(30_000)
+    expect(rpcRequests(d).size() == 4 && rpcRequests(d)[-1].contains('"auto_off_delay":900'), "${rpcRequests(d)}")
+}
+
+check("1.6.0 upgrade: stored preferences become the baseline and nothing is sent") {
+    def d = newDriver(powerLimitWatts: 1800, currentLimitAmps: 10, powerOnState: "off")
+    d.state.firmware = "old"                                                  // a driver that has run before
+    d.state.plugSettings = [power_limit: 1800]
+    d.configure()
+    d.updated()
+    d.updated()
+    d.advance(120_000)
+    expect(rpcRequests(d).isEmpty() && d.zigbee.writes.isEmpty(), "${rpcRequests(d)} ${d.zigbee.writes}")
+    def adopted = d.logsMatching("kept as they are")
+    expect(adopted.size() == 1 && adopted[0].contains("current limit 10 A") && adopted[0].contains("power-on state off"), "${d.logLines}")
+    d.settings.currentLimitAmps = 12
+    d.updated()
+    d.advance(30_000)
+    expect(d.lastValue("lastSettingsWrite").toString().startsWith("current limit 12 A"), "${d.events}")
+}
+
+check("1.6.0 upgrade: on the first Save a value that differs from the confirmed one is a change, another is adopted") {
+    def d = newDriver(autoOffSeconds: 900, powerOnState: "off")
+    d.state.firmware = "old"
+    d.state.plugSettings = [auto_off: 600]
+    d.updated()
+    d.advance(30_000)
+    expect(rpcRequests(d).size() == 1 && rpcRequests(d)[0].contains('"auto_off_delay":900'), "${rpcRequests(d)}")
+    expect(d.zigbee.writes.isEmpty(), "the unconfirmed power-on state is not sent: ${d.zigbee.writes}")
+}
+
+check("1.6.0 upgrade: the frame sequence number survives the migration") {
+    def d = newDriver()
+    d.state.zclSeq = 77
+    d.updated()
+    d.configure()
+    expect(d.state.zclSeq == 77, "${d.state}")
 }
 
 // --------------------------------------------------------------------------- summary
