@@ -3641,6 +3641,54 @@ check("1.6.0 switch: the echoes of commands reversed before the plug answered ar
 def shellySuccess = { d -> d.advance(2_000); chunk(d, '{"id":' + d.state.rpcPending.id + ',"src":"shellyplugusg4-aabbcc000001","r') }
 def switchSetConfigs = { d -> rpcRequests(d).findAll { it.contains("Switch.SetConfig") } }
 
+check("1.6.0 guard: a negative current reading still counts as load for a lower limit") {
+    def d = newDriver(powerLimitWatts: null, currentLimitAmps: 10)
+    giveUnits(d, UNITS_020000FF)
+    deliver(d, frame("0B04", "0508", "21", hex(9500, 4)))
+    d.state.lastAmps = "-9.5"
+    saveAndApply(d)
+    expect(rpcRequests(d).isEmpty() && d.lastValue("lastSettingsWrite")?.startsWith("current limit 10 A: not sent ("), "${rpcRequests(d)} ${d.events}")
+}
+
+check("1.6.0 rpc: a repeated rpcNext sends nothing while a chunk is unacknowledged") {
+    def d = newDriver()
+    d.onHubCommand = null
+    d.setBluetooth("on")
+    deliver(d, rpcWriteAck)
+    d.advance(1_000)
+    int before = fc01Sent(d).size()
+    d.rpcNext()
+    expect(before == 2 && fc01Sent(d).size() == before, "${fc01Sent(d)}")
+}
+
+check("1.6.0 trip: the lowest of two unconfirmed limits is remembered, until one is accepted") {
+    def d = newDriver()
+    d.settingsOutcome("power_limit", 500, "unconfirmed", "")
+    d.settingsOutcome("power_limit", 900, "unconfirmed", "")
+    expect(d.state.tried.power_limit == 500, "${d.state}")
+    d.settingsOutcome("power_limit", 1500, "accepted", "")
+    expect(d.state.tried?.power_limit == null, "${d.state}")
+}
+
+check("1.6.0 sendSettings: a value the plug already confirmed is sent again") {
+    def d = newDriver(powerLimitWatts: 1500)
+    knownPower(d, 0)
+    d.state.plugSettings = [power_limit: 1500]
+    d.sendSettings(); d.advance(30_000)
+    expect(rpcRequests(d).any { it.contains('"power_limit":1500') }, "${rpcRequests(d)} ${d.state}")
+}
+
+check("1.6.0 wifi: that the plug left the network is remembered across the next status read") {
+    def d = newDriver()
+    deliver(d, wifiStatusReply("got ip", "192.0.2.44", "Home Net"))
+    d.setWifi("Home Net", "correct horse 42"); ackWifi(d, 4)
+    d.advance(10_000)
+    deliver(d, wifiStatusReply("connecting", "0.0.0.0", "Home Net"))
+    d.advance(16_000)
+    deliver(d, wifiStatusReply("got ip", "192.0.2.45", "Home Net"))
+    expect(d.logsMatching("Wi-Fi Home Net: connected").size() == 1, "${d.logLines} ${d.state}")
+}
+
 check("1.6.0 radio: a successful Bluetooth or Wi-Fi command starts no saved setting that is still unsent") {
     ["setBluetooth", "wifiOn", "wifiOff"].each { String command ->
         def d = newDriver(powerLimitWatts: 500)
