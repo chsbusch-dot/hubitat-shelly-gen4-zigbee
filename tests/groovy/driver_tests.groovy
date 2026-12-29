@@ -526,7 +526,7 @@ check("health: an idle plug that answers the ping is not marked offline (plug B 
     deliver(d, frame("0006", "0000", "10", "01", null, "01"))             // the ping's answer
     d.advance(60_000)
     expect(d.eventsNamed("healthStatus").every { it.value == "online" } && d.logsMatching("offline").isEmpty(), "never offline: ${d.events}")
-    expect(d.state.healthPingMs == null, "the ping is settled: ${d.state}")
+    expect(d.state.healthPingMs == null && d.state.healthPings == null, "the ping is settled: ${d.state}")
 }
 
 check("health: a plug that stays silent through the ping goes offline once, and back online on a message") {
@@ -534,13 +534,16 @@ check("health: a plug that stays silent through the ping goes offline once, and 
     deliver(d, frame("0006", "0000", "10", "01"))
     d.advance(1_920_000)
     d.healthCheck()
+    d.advance(120_000)
+    expect(d.lastValue("healthStatus") == "online", "two pings unanswered: not offline yet: ${d.events}")
     d.advance(60_000)
-    expect(d.lastValue("healthStatus") == "offline", "33 min, ping unanswered: offline: ${d.events}")
-    expect(d.logsMatching("offline, no message for 33 minutes and no answer to a ping").size() == 1, "${d.logLines}")
+    expect(d.lastValue("healthStatus") == "offline", "35 min, three pings unanswered: offline: ${d.events}")
+    expect(d.logsMatching("offline, no message for 35 minutes and no answer to a ping").size() == 1, "${d.logLines}")
     d.advance(900_000)
     d.healthCheck()
-    expect(d.sentCommands().count { it.startsWith("he rattr 0x1A2B 0x01 0x0006 0x0000") } == 2, "pinged again while offline: ${d.hubCommands}")
-    d.advance(60_000)
+    expect(d.sentCommands().count { it.startsWith("he rattr 0x1A2B 0x01 0x0006 0x0000") } == 4, "pinged again while offline: ${d.hubCommands}")
+    d.advance(180_000)
+    expect(d.sentCommands().count { it.startsWith("he rattr 0x1A2B 0x01 0x0006 0x0000") } == 4, "one ping per check while offline: ${d.hubCommands}")
     expect(d.eventsNamed("healthStatus").count { it.value == "offline" } == 1 && d.logsMatching("offline").size() == 1, "offline sent once: ${d.events}")
     deliver(d, frame("0B04", "0505", "21", hex(11960, 4)))
     expect(d.lastValue("healthStatus") == "online", "back online: ${d.events}")
@@ -549,7 +552,7 @@ check("health: a plug that stays silent through the ping goes offline once, and 
 check("health: a plug never heard from goes offline after an unanswered ping") {
     def d = newDriver()
     d.healthCheck()
-    d.advance(60_000)
+    d.advance(180_000)
     expect(d.lastValue("healthStatus") == "offline" && d.logsMatching("no message since the driver started and no answer to a ping").size() == 1, "${d.events} ${d.logLines}")
 }
 
@@ -2300,6 +2303,173 @@ check("wifiOff: refused while a setWifi setup is staged for a quiet channel, not
     q.wifiOff()
     expect(rpcRequests(q).isEmpty() && q.lastValue("lastSettingsWrite") == "Wi-Fi off: not sent (a Wi-Fi setup is still being sent; try again in a minute)", "${q.events}")
     expect(q.zigbee.switchCommands.isEmpty(), "the relay is not touched")
+}
+
+// --------------------------------------------------------------------------- 1.5.3 (WOR-1748)
+
+/** The plug answers a read, which keeps it online but is no report. */
+def answersRead = { drv -> deliver(drv, frame("0006", "0000", "10", "01", null, "01")) }
+
+check("health: one or two lost pings do not mark the plug offline") {
+    def d = newDriver()
+    deliver(d, frame("0006", "0000", "10", "01"))
+    d.advance(1_920_000)
+    d.healthCheck()
+    d.advance(125_000)                                                  // the first two go unanswered, the third is out
+    expect(d.sentCommands().count { it.startsWith("he rattr 0x1A2B 0x01 0x0006 0x0000") } == 3, "three pings: ${d.hubCommands}")
+    answersRead(d)
+    d.advance(300_000)
+    expect(d.eventsNamed("healthStatus").every { it.value == "online" } && d.logsMatching("offline").isEmpty(), "${d.events}")
+    expect(d.state.healthPings == null && d.state.healthPingMs == null, "settled: ${d.state}")
+}
+
+check("reporting: set up again when the plug only answers reads, at most every 6 hours, never touching the relay") {
+    def d = newDriver()
+    giveUnits(d, UNITS_020000FF)
+    deliver(d, frame("0006", "0000", "10", "01"))
+    int before = d.zigbee.reporting.size()
+    d.advance(1_740_000); answersRead(d); d.healthCheck()
+    expect(d.zigbee.reporting.size() == before, "29 min without a report: not yet")
+    d.advance(180_000); answersRead(d); d.healthCheck()
+    int once = d.zigbee.reporting.size()
+    expect(once > before && d.logsMatching("setting up reporting again").size() == 1, "32 min: set up again: ${d.logLines}")
+    d.advance(3_600_000); answersRead(d); d.healthCheck()
+    expect(d.zigbee.reporting.size() == once, "an hour later: not again")
+    d.advance(18_060_000); answersRead(d); d.healthCheck()
+    expect(d.zigbee.reporting.size() > once, "after 6 hours: again")
+    expect(d.zigbee.switchCommands.isEmpty(), "the relay is not touched: ${d.zigbee.switchCommands}")
+}
+
+check("reporting: also set up again when the plug is heard only through the health ping") {
+    def d = newDriver()
+    giveUnits(d, UNITS_020000FF)
+    deliver(d, frame("0006", "0000", "10", "01"))
+    d.advance(1_920_000); d.healthCheck()
+    int before = d.zigbee.reporting.size()
+    d.advance(3_000); answersRead(d)
+    d.advance(60_000)
+    expect(d.zigbee.reporting.size() > before, "${d.logLines}")
+}
+
+check("reporting: left alone after a report, right after an update from 1.5.2, and while a write is in flight") {
+    def d = newDriver()
+    giveUnits(d, UNITS_020000FF)
+    deliver(d, frame("0006", "0000", "10", "01"))
+    int before = d.zigbee.reporting.size()
+    d.advance(1_860_000)
+    deliver(d, frame("0B04", "0505", "21", hex(11960, 4)))              // a report from another cluster counts
+    d.healthCheck()
+    expect(d.zigbee.reporting.size() == before, "a fresh report: nothing to do")
+    def e = newDriver()
+    giveUnits(e, UNITS_020000FF)
+    answersRead(e)
+    e.state.remove("lastReportMs")
+    e.healthCheck()
+    expect(e.zigbee.reporting.isEmpty() && e.state.lastReportMs == e.clockMs, "1.5.2 kept no stamp: count from here: ${e.state}")
+    ["rpcPending", "startUpPending", "wifiPending"].each { String key ->
+        def f = newDriver()
+    giveUnits(f, UNITS_020000FF)
+        answersRead(f)
+        f.state.lastReportMs = f.clockMs - 7_200_000L
+        f.state[key] = [key: "led", at: f.clockMs]
+        f.healthCheck()
+        expect(f.zigbee.reporting.isEmpty(), "${key}: waits")
+    }
+}
+
+/** A driver that set the power-on state to off, heard and reporting just now, its last daily read long ago. */
+def powerOnSet = { Map state ->
+    def d = newDriver(powerOnState: "off")
+    deliver(d, frame("0006", "0000", "10", "01"))
+    d.state.plugSettings = [initial_state: "off", led: "x"]
+    d.state.putAll(state)
+    d
+}
+
+check("power-on check: read once a day over 0006/4003; a change made elsewhere warns once and sends nothing until Save") {
+    def d = powerOnSet(startUpOnOff: true)
+    def reads = { d.zigbee.reads.count { it.cluster == 0x0006 && it.attrs == [0x4003] } }
+    d.healthCheck()
+    expect(reads() == 1 && rpcRequests(d).isEmpty(), "${d.zigbee.reads}")
+    deliver(d, frame("0006", "4003", "30", "00", null, "01"))
+    expect(d.logsMatching("changed outside Hubitat").isEmpty() && d.state.plugSettings.initial_state == "off", "same value: silent: ${d.logLines}")
+    d.advance(900_000); answersRead(d); d.healthCheck()
+    expect(reads() == 1, "not again the same day")
+    d.advance(86_400_000)
+    deliver(d, frame("0006", "0000", "10", "01")); d.healthCheck()
+    expect(reads() == 2, "again a day later")
+    2.times { deliver(d, frame("0006", "4003", "30", "01", null, "01")) }
+    expect(d.logsMatching("the plug's power-on state is on, not off as this driver set it").size() == 1, "warned once: ${d.logLines}")
+    expect(d.lastValue("powerOnState") == "on" && d.state.plugSettings == [led: "x"], "${d.state}")
+    d.advance(60_000)
+    expect(d.zigbee.writes.isEmpty() && rpcRequests(d).isEmpty() && d.zigbee.switchCommands.isEmpty(), "nothing sent: ${d.hubCommands}")
+    d.updated(); d.advance(30_000)
+    expect(d.zigbee.writes == [[cluster: 0x0006, attr: 0x4003, type: 0x30, value: 0x00]], "Save sends it again: ${d.zigbee.writes}")
+}
+
+check("power-on check: nothing is read when this driver never set a power-on state") {
+    def d = newDriver()
+    deliver(d, frame("0006", "0000", "10", "01"))
+    d.healthCheck()
+    expect(d.zigbee.reads.every { it.attrs != [0x4003] } && rpcRequests(d).isEmpty() && d.state.configReadMs == null, "${d.hubCommands}")
+}
+
+/** The plug's Switch.GetConfig reply, laid out as a real one, in the 46 of every 50 bytes Hubitat hands over. */
+def configChunks = { String id, String value ->
+    String text = '{"id":' + id + ',"src":"shellyplugusg4-aabbccddeeff","result":{"id":0, "name":"Test Plug 123","initial_state":"' + value + '", "auto_on":false,"auto_on_delay":60.00,"auto_off":false}}'
+    assert text.indexOf('"initial_state"') == 84 + id.length()
+    [text.length(), (0..<text.length()).step(50).collect { int at -> text.substring(at, Math.min(at + 46, text.length())) }]
+}
+def sendConfig = { drv, String id, String value ->
+    def (int len, List chunks) = configChunks(id, value)
+    chunks.each { deliver(drv, rpcReply(it as String, len)) }
+}
+
+check("power-on check: over RPC a value cut in the first reply is read whole in the second, and a change warns") {
+    def d = powerOnSet(startUpOnOff: false)
+    d.healthCheck()
+    expect(rpcRequests(d) == ['{"id":1,"method":"Switch.GetConfig","params":{"id":0}}'], "${rpcRequests(d)}")
+    expect(d.state.rpcPending != null, "waiting")
+    d.advance(3_000)
+    sendConfig(d, "1", "on")                                      // the pair falls on the bytes Hubitat drops
+    expect(d.state.rpcPending != null && d.logsMatching("changed outside Hubitat").isEmpty(), "a cut value is not guessed: ${d.logLines}")
+    d.advance(40_000)
+    List<String> asked = rpcRequests(d)
+    expect(asked.size() == 2 && asked[1] == '{"id":"' + "1".padRight(25, "-") + '","method":"Switch.GetConfig","params":{"id":0}}', "${asked}")
+    sendConfig(d, '"' + "1".padRight(25, "-") + '"', "on")
+    expect(d.state.rpcPending == null && d.lastValue("powerOnState") == "on", "${d.state} ${d.events}")
+    expect(d.logsMatching("the plug's power-on state is on, not off as this driver set it").size() == 1, "${d.logLines}")
+    expect(d.lastValue("lastSettingsWrite") == null && d.zigbee.switchCommands.isEmpty(), "a read is no settings write: ${d.events}")
+}
+
+check("power-on check: over RPC the same value, restore_last included, stays silent") {
+    [off: "off", restore_last: "previous"].each { String raw, String shown ->
+        def d = powerOnSet(startUpOnOff: false)
+        d.state.plugSettings = [initial_state: shown]
+        d.healthCheck()
+        d.advance(3_000)
+        sendConfig(d, '"' + "1".padRight(25, "-") + '"', raw)
+        expect(d.lastValue("powerOnState") == shown && d.logLines.every { !it.startsWith("WARN") }, "${raw}: ${d.events} ${d.logLines}")
+        expect(d.state.plugSettings == [initial_state: shown] && d.state.rpcPending == null, "${d.state}")
+    }
+}
+
+check("power-on check: an RPC read that gets no answer ends without a warning or a settings event") {
+    def d = powerOnSet(startUpOnOff: false)
+    d.healthCheck()
+    d.advance(300_000)
+    expect(d.state.rpcPending == null && d.lastValue("lastSettingsWrite") == null, "${d.state} ${d.events}")
+    expect(d.logLines.every { !it.startsWith("WARN") } && d.state.plugSettings.initial_state == "off" && !d.state.settingsSkip, "${d.logLines} ${d.state}")
+}
+
+check("power-on state: an RPC write the plug accepted is shown as powerOnState") {
+    def d = newDriver(powerOnState: "off")
+    d.state.startUpOnOff = false
+    d.updated(); d.advance(32_000)
+    expect(rpcRequests(d).size() == 1, "${rpcRequests(d)}")
+    String reply = '{"id":1,"src":"shellyplugusg4-aabbccddeeff","result":{"restart_required":false}}'
+    [0, 50].each { int at -> deliver(d, rpcReply(reply.substring(at, Math.min(at + 46, reply.length())), reply.length())) }
+    expect(d.lastValue("lastSettingsWrite") == "power-on state off: accepted" && d.lastValue("powerOnState") == "off", "${d.events} ${d.logLines}")
 }
 
 // --------------------------------------------------------------------------- summary

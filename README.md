@@ -130,7 +130,7 @@ is the plug's own and needs the plug to be working. It is no substitute for a he
 | `tripCount` | | How often the plug switched itself off (see [Trips](#trips)). |
 | `lastTrip` | | When and at what load it last did. |
 | `lightLevel` | | `dark`, `twilight` or `bright`, from the plug's light sensor (firmware 2.0.1 and later). |
-| `powerOnState` | | What the plug does after a power cut, when it reports it. |
+| `powerOnState` | | What the plug does after a power cut, as last read from the plug or accepted by it. |
 | `lastSettingsWrite` | | The outcome of the last plug setting sent: accepted, refused, unconfirmed or not sent. |
 | `bluetooth` | | `on` or `off`, once a setBluetooth command has been accepted. Configure clears it, since a reset plug forgets the setting. |
 | `wifiStatus` | | The plug's Wi-Fi as the plug reports it, for example `connecting` or `got ip`. |
@@ -211,6 +211,12 @@ or voltage) reading from the current reporting period, taken since the plug was 
 Otherwise the write waits for a Refresh and the next save. A setting you change while an earlier write
 is still out is sent on its own, and the earlier write is dropped.
 
+Once a day the driver also reads the power-on state back, if it has set one. When the Shelly app or the
+plug's web page has changed it in the meantime, the log shows one warning and `powerOnState` shows the
+plug's value. The driver does not change it back by itself: Save Preferences sends your setting again.
+If the plug's answer arrives too incomplete to read, nothing is logged and the next try is a day later.
+The other plug settings are not read back.
+
 ## Reporting
 
 Configure asks the plug to report at most every 10 seconds and at least every "Longest time between
@@ -227,12 +233,15 @@ reports". It also asks for a report whenever a reading moves by:
 The switch reports right away when it changes. The thresholds are converted into the plug's own units
 before they are sent, so they mean the same thing on every firmware.
 
+If the plug still answers but has sent no report for as long as the health check allows (below), the
+driver sets reporting up again by itself, at most once every 6 hours. This never switches the relay.
+
 ## Health check
 
 Every 15 minutes the driver checks when it last heard from the plug. After three silent reporting
 periods plus a minute (31 minutes with the default 600 s) it asks the plug for its switch state. An idle
-plug can stay quiet that long while still reachable, so only a question that goes unanswered for a
-minute sets `healthStatus` to `offline`. The next message from the plug sets it back to `online`.
+plug can stay quiet that long while still reachable, so the driver asks up to three times, a minute
+apart, and only three unanswered questions in a row set `healthStatus` to `offline`. The next message from the plug sets it back to `online`.
 
 ## Units
 
