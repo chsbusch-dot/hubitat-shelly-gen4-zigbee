@@ -91,7 +91,6 @@ def catchall = { String cluster, String command, List data, String profile = "01
 }
 def hex = { long v, int digits -> String.format("%0${digits}X", v) }
 /** A power report, so the driver knows the plug's draw (a cutoff below the maximum waits for one). */
-def knownPower = { drv, int w -> deliver(drv, frame("0B04", "050B", "29", hex(w, 4))) }
 
 // Written out here rather than read from the driver, so a wrong attribute id in the driver fails a test.
 def SCALE = [
@@ -108,6 +107,12 @@ def giveUnits = { drv, Map units ->
         deliver(drv, frame(s.cluster, s.mult, s.enc, hex(md[0] as long, s.digits),
                            [more(s.div, s.enc, hex(md[1] as long, s.digits))], "01"))
     }
+}
+// A power reading from a plug that has reported its power unit (W), as every real plug does: only such a reading
+// can let a lower cutoff go out.
+def knownPower = { drv, int w ->
+    if (drv.state.scale?.power == null) giveUnits(drv, [power: [1, 1]])
+    deliver(drv, frame("0B04", "050B", "29", hex(w, 4)))
 }
 // Units the 020000FF plug is expected to publish: V/100, mA, W, Hz/100, mWh.
 def UNITS_020000FF = [voltage: [1, 100], current: [1, 1000], power: [1, 1], frequency: [1, 100], energy: [1, 1000000]]
@@ -2688,6 +2693,88 @@ check("1.6.0 upgrade: the frame sequence number survives the migration") {
     d.updated()
     d.configure()
     expect(d.state.zclSeq == 77, "${d.state}")
+}
+
+// --------------------------------------------------------------------------- 1.6.0 cutoff guard
+
+def powerFrame = { int w -> frame("0B04", "050B", "29", hex(w, 4)) }
+def buildFrame = { String b -> frame("0000", "4000", "42", b, null, "01") }
+def saveAndApply = { d -> d.updated(); d.advance(30_000) }
+
+check("1.6.0 guard: an on the plug has not reported yet invalidates the reading from before it") {
+    def d = newDriver(powerLimitWatts: 500)
+    deliver(d, frame("0006", "0000", "10", "00"))
+    knownPower(d, 0)
+    d.on()
+    saveAndApply(d)
+    expect(rpcRequests(d).isEmpty() && d.lastValue("lastSettingsWrite").toString().contains("not sent (the plug was told to switch on and has not reported it yet"), "${rpcRequests(d)} ${d.events}")
+    deliver(d, frame("0006", "0000", "10", "01"))
+    d.advance(1_000)
+    deliver(d, powerFrame(100))
+    saveAndApply(d)
+    expect(rpcRequests(d).size() == 1, "sent once the on and a reading after it are in: ${rpcRequests(d)}")
+}
+
+check("1.6.0 guard: an on commanded while a write is out stops it before the next chunk") {
+    def d = newDriver(powerLimitWatts: 500)
+    d.onHubCommand = null
+    deliver(d, frame("0006", "0000", "10", "00"))
+    knownPower(d, 0)
+    saveAndApply(d)
+    d.on()
+    deliver(d, rpcWriteAck)
+    expect(rpcRequests(d).every { !it } && d.state.rpcPending == null, "no chunk of the request went out: ${rpcRequests(d)} ${d.state}")
+}
+
+check("1.6.0 guard: a reading in fallback units, or in units that have changed since, lets no cutoff out") {
+    def d = newDriver(powerLimitWatts: 500)
+    deliver(d, powerFrame(0))                                                 // no unit reported: fallback
+    saveAndApply(d)
+    expect(rpcRequests(d).isEmpty(), "${rpcRequests(d)}")
+    def e = newDriver(powerLimitWatts: 500)
+    knownPower(e, 0)
+    giveUnits(e, [power: [1, 10]])                                            // the divisor moved
+    saveAndApply(e)
+    expect(rpcRequests(e).isEmpty() && e.state.lastWatts == null && e.state.watts == null, "${rpcRequests(e)} ${e.state}")
+    deliver(e, powerFrame(100))
+    saveAndApply(e)
+    expect(rpcRequests(e).size() == 1, "${rpcRequests(e)}")
+}
+
+check("1.6.0 guard: a firmware change drops the readings and their history") {
+    def d = newDriver(powerLimitWatts: 500)
+    deliver(d, buildFrame("2.0.1"))
+    knownPower(d, 100)
+    deliver(d, frame("0B04", "0508", "21", hex(100, 4)))
+    deliver(d, frame("0B04", "0505", "21", hex(11440, 4)))
+    deliver(d, buildFrame("2.0.2"))
+    expect(["lastWatts", "lastWattsMs", "watts", "lastAmps", "amps", "lastVolts", "guard"].every { d.state[it] == null }, "${d.state}")
+    giveUnits(d, UNITS_020000FF)
+    saveAndApply(d)
+    expect(rpcRequests(d).isEmpty(), "no reading since the change: ${rpcRequests(d)}")
+}
+
+check("1.6.0 firmware: a second update inside the settle window is read again; the other label of the same one is not") {
+    def d = newDriver()
+    d.device.data.firmwareMT = "1490-1852-020000FF"
+    deliver(d, buildFrame("2.0.1"))
+    deliver(d, buildFrame("2.0.2"))
+    d.advance(5_000)
+    d.device.data.firmwareMT = "1490-1852-020002FF"                           // the hub catches up
+    deliver(d, buildFrame("2.0.2"))
+    expect(d.logsMatching("firmware changed").size() == 1, "${d.logLines}")
+    d.advance(60_000)
+    giveUnits(d, UNITS_020000FF)
+    deliver(d, buildFrame("2.0.3"))                                           // a second update
+    expect(d.logsMatching("firmware changed").size() == 2 && d.state.scale == null, "${d.logLines} ${d.state}")
+}
+
+check("1.6.0 preferences: a malformed or negative value is ignored, not read as 0") {
+    ["soon", "-1", "1e9"].each { String bad ->
+        def d = newDriver(autoOffSeconds: bad)
+        saveAndApply(d)
+        expect(rpcRequests(d).isEmpty() && d.logsMatching("autoOffSeconds = ${bad} is not a number").size() == 1, "${bad}: ${rpcRequests(d)} ${d.logLines}")
+    }
 }
 
 // --------------------------------------------------------------------------- summary

@@ -667,12 +667,8 @@ private void switchWifi(boolean enable) {
 /** Why a cutoff must not go out right now, or null: the plug draws near or above it, or its draw is unknown or old. */
 private String powerLimitBlocker(Integer limit) {
     if (limit >= PLUG_MAX_WATTS) return null                                   // the maximum cannot undercut a load
-    Long lastMs = state.lastWattsMs as Long
-    if (lastMs == null) return "the plug has not reported its power draw yet; refresh, then save again"
-    long age = now() - lastMs
-    if (age > powerReadingFreshMs()) return "the plug's last power reading is ${Math.round(age / 60000.0)} min old; refresh, then save again"
-    Long onAt = state.onAtMs as Long
-    if (device.currentValue("switch") == "on" && onAt != null && lastMs < onAt) return "no power reading since the plug was switched on; refresh, then save again"
+    String unusable = readingBlocker("power", state.lastWattsMs as Long, "power draw")
+    if (unusable) return unusable
     BigDecimal drawing = toDecimal(state.lastWatts)                            // the plug's own watts, not the adjusted display
     if (drawing >= limit * TRIP_LOAD_SHARE) return "the plug is drawing ${drawing} W and would switch itself off"
     return null
@@ -707,15 +703,32 @@ private BigDecimal acceptedVoltageLimit() {
     return accepted != null ? toDecimal(accepted) : null
 }
 
+/**
+ * The one gate for every reading a lower cutoff is judged by, or why it will not do: it must exist, be recent, be in
+ * the units the plug reported, and belong to the current switch cycle. A commanded on that the plug has not reported
+ * yet blocks: the reading in hand is from before the load came on.
+ */
+private String readingBlocker(String q, Long lastMs, String what) {
+    if (lastMs == null) return "the plug has not reported its ${what} yet; refresh, then save again"
+    long age = now() - lastMs
+    if (age > powerReadingFreshMs()) return "the plug's last ${QUANTITIES[q].event} reading is ${Math.round(age / 60000.0)} min old; refresh, then save again"
+    if (scaleOf(q).source != "plug") return "the plug has not reported its ${QUANTITIES[q].event} unit yet; refresh, then save again"
+    boolean on = device.currentValue("switch") == "on"
+    Map commanded = state.pendingSwitch as Map
+    if (commanded?.value == "on") {
+        if (!on) return "the plug was told to switch on and has not reported it yet; refresh, then save again"
+        if (lastMs < (commanded.at as Long)) return "no ${QUANTITIES[q].event} reading since the plug was told to switch on; refresh, then save again"
+    }
+    Long onAt = state.onAtMs as Long
+    if (on && onAt != null && lastMs < onAt) return "no ${QUANTITIES[q].event} reading since the plug was switched on; refresh, then save again"
+    return null
+}
+
 /** Why a current limit must not go out right now, or null: the plug draws near or above it, or its draw is unknown or old. */
 private String currentLimitBlocker(Integer limit) {
     if (limit >= PLUG_MAX_AMPS) return null                                    // the maximum cannot undercut a load
-    Long lastMs = state.lastAmpsMs as Long
-    if (lastMs == null) return "the plug has not reported its current yet; refresh, then save again"
-    long age = now() - lastMs
-    if (age > powerReadingFreshMs()) return "the plug's last current reading is ${Math.round(age / 60000.0)} min old; refresh, then save again"
-    Long onAt = state.onAtMs as Long
-    if (device.currentValue("switch") == "on" && onAt != null && lastMs < onAt) return "no current reading since the plug was switched on; refresh, then save again"
+    String unusable = readingBlocker("current", state.lastAmpsMs as Long, "current")
+    if (unusable) return unusable
     BigDecimal drawing = toDecimal(state.lastAmps)                             // the plug's own amps, not the adjusted display
     if (drawing >= limit * TRIP_LOAD_SHARE) return "the plug is drawing ${drawing} A and would switch itself off"
     return null
@@ -723,10 +736,8 @@ private String currentLimitBlocker(Integer limit) {
 
 /** Why a voltage limit must not go out right now, or null: the mains is within 5 % of it or above, or its reading is unknown or old. */
 private String voltageLimitBlocker(Integer limit) {
-    Long lastMs = state.lastVoltsMs as Long
-    if (lastMs == null) return "the plug has not reported its voltage yet; refresh, then save again"
-    long age = now() - lastMs
-    if (age > powerReadingFreshMs()) return "the plug's last voltage reading is ${Math.round(age / 60000.0)} min old; refresh, then save again"
+    String unusable = readingBlocker("voltage", state.lastVoltsMs as Long, "voltage")
+    if (unusable) return unusable
     BigDecimal volts = toDecimal(state.lastVolts)                              // the plug's own volts, not the adjusted display
     if (volts * VOLTAGE_LIMIT_MARGIN >= limit) return "the mains is at ${volts} V and the plug would switch itself off at ${limit} V"
     return null
@@ -1478,6 +1489,7 @@ private void handleSwitch(String hex) {
         type = "digital"
         state.remove("pendingSwitch")
     }
+    if (pending != null && pending.value != value && now() - (pending.at as Long) > COMMAND_ECHO_MS) state.remove("pendingSwitch")
     boolean changed = device.currentValue("switch") != value
     String text = "${device.displayName} was turned ${value} [${type}]"
     if (changed) logInfo text
@@ -1644,6 +1656,7 @@ private void handleScale(String q, String role, String hex) {
     state.scale = scale
     logDebug "${what} = ${v}"
     Map sc = scaleOf(q)
+    if (sc != before) dropReadings(q)                                // computed with other units
     if (sc.source != "plug" || sc == before) return
     logInfo "${QUANTITIES[q].event} units from the plug: x${sc.mult}/${sc.div}"
     Map applied = state.reportingChange as Map
@@ -1652,6 +1665,12 @@ private void handleScale(String q, String role, String hex) {
         BigDecimal change = q == "power" ? powerChangeSetting() : (d.change as BigDecimal)
         if (rawChange(change, sc, d.type as String) != (applied[q] as Integer)) runIn(3, "applyReporting")
     }
+}
+
+/** Forgets the stored readings of one quantity and their history. */
+private void dropReadings(String q) {
+    Map keys = [power: ["lastWatts", "lastWattsMs", "watts"], current: ["lastAmps", "lastAmpsMs", "amps"], voltage: ["lastVolts", "lastVoltsMs"]]
+    ((keys[q] ?: []) as List).each { state.remove(it) }
 }
 
 private void handleSoftwareBuild(String value, String encoding) {
@@ -1665,15 +1684,25 @@ private void handleSoftwareBuild(String value, String encoding) {
     String previous = state.firmware as String
     state.firmware = firmware
     if (previous != null && previous != firmware) {
+        List was = previous.tokenize(" ")
+        List parts = []
+        if (was[0] != build) parts << "build"
+        if (was[1] != device.getDataValue("firmwareMT")) parts << "ota"
         Long lastChange = state.firmwareChangedMs as Long
-        if (lastChange != null && now() - lastChange < FIRMWARE_SETTLE_MS) {
+        List counted = (state.firmwareParts ?: []) as List
+        // One update shows twice: the plug's build string, then the hub's OTA version. A label that has moved
+        // already and moves again is a second update.
+        if (lastChange != null && now() - lastChange < FIRMWARE_SETTLE_MS && !parts.any { counted.contains(it) }) {
+            state.firmwareParts = counted + parts
             logDebug "firmware label ${previous} -> ${firmware}; the units were re-read ${Math.round((now() - lastChange) / 1000.0)} s ago"
             return
         }
         state.firmwareChangedMs = now()
+        state.firmwareParts = parts
         logWarn "firmware changed from ${previous} to ${firmware}; reading the plug's units again"
         state.remove("scale")
         state.remove("fallbackWarned")
+        ["power", "current", "voltage"].each { dropReadings(it) }
         ["startUpOnOff", "startUpWritable", "powerFactorSupported", "lightLevelSupported", "wifiSupported"].each { state.remove(it) }
         sendZigbee(scaleReads() + optionalReads())                   // new firmware may offer what the old one refused
         runIn(3, "wifiRead")
