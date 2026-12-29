@@ -3227,6 +3227,167 @@ check("1.6.0 relay: no recovery path switches the relay") {
     expect(!rpcRequests(d).any { it.contains('"Switch.Set"') || it.contains("Switch.Toggle") || it.contains('"on":') }, "${rpcRequests(d)}")
 }
 
+// --------------------------------------------------------------------------- 1.6.0 guards found by the mutation run
+
+def quietFor = { d, long ms -> giveUnits(d, UNITS_020000FF); deliver(d, frame("0006", "0000", "10", "01")); d.applyReporting(); d.advance(ms) }
+
+check("1.6.0 wifi: an acknowledgement before the setup's first frame does not send it early") {
+    def d = newDriver()
+    justWrote(d)
+    d.setWifi("Home Net", "correct horse 42")
+    int before = wifiSent(d).size()
+    deliver(d, wifiAck()); d.advance(3_000)
+    expect(wifiSent(d).size() == before, "still inside the quiet window: ${wifiSent(d)}")
+}
+
+check("1.6.0 wifi: a staged frame does not go to a network id that changed during the pause") {
+    def d = newDriver()
+    d.setWifi("Home Net", "correct horse 42")
+    deliver(d, wifiAck())
+    d.device.deviceNetworkId = "3C4D"
+    d.advance(2_000)
+    expect(wifiSent(d).size() == 1, "${wifiSent(d)}")
+}
+
+check("1.6.0 wifi: a setup dropped as stale takes its password frames with it") {
+    def d = newDriver()
+    d.setWifi("Home Net", "correct horse 42")
+    d.dueAt.remove("wifiTimeout")                                      // the job never fires
+    d.state.wifiPending = d.state.wifiPending + [at: d.clockMs - 120_000L]
+    d.healthCheck()
+    expect(d.state.wifiPending == null && driverClass.WIFI_FRAMES.isEmpty(), "${d.state}")
+}
+
+check("1.6.0 wifi: timeout callbacks queued before the last progress end nothing") {
+    def d = newDriver()
+    d.setWifi("Home Net", "correct horse 42")
+    d.advance(20_000)
+    deliver(d, wifiAck()); d.advance(2_000)
+    d.wifiTimeout()
+    expect(d.state.wifiPending != null && !driverClass.WIFI_FRAMES.isEmpty(), "${d.events}")
+    driverClass.WIFI_FRAMES.clear()
+}
+
+check("1.6.0 wifi: the address held before a setup does not count as having joined it") {
+    def d = newDriver()
+    deliver(d, wifiStatusReply("got ip", "192.0.2.44", "Old Net"))
+    d.setWifi("Home Net", "correct horse 42"); ackWifi(d, 4)
+    d.advance(10_000)
+    deliver(d, wifiStatusReply("got ip", "192.0.2.44", "Home Net"))
+    expect(d.state.wifiTarget != null && d.logsMatching("Wi-Fi Home Net: connected").isEmpty(), "${d.state} ${d.logLines}")
+}
+
+check("1.6.0 wifi: a Refresh does not add a status read while a setup is being verified") {
+    def d = newDriver()
+    d.setWifi("Home Net", "correct horse 42"); ackWifi(d, 4)
+    def due = d.dueAt.wifiRead
+    d.refresh()
+    expect(due != null && d.dueAt.wifiRead == due, "${due} ${d.dueAt}")
+}
+
+check("1.6.0 preferences: neither Configure nor the outcome of a radio command schedules a settings write") {
+    def d = newDriver()
+    d.configure()
+    expect(d.dueAt.applyPlugSettings == null, "Configure: ${d.dueAt}")
+    d.wifiOn()
+    acceptRpc(d, 1)
+    d.state.remove("rpcPending")
+    d.settingsOutcome("bluetooth", "on", "accepted", "")
+    d.settingsOutcome("wifi", "on", "accepted", "")
+    expect(d.dueAt.applyPlugSettings == null, "radio: ${d.dueAt}")
+}
+
+check("1.6.0 guard: a reading from before a repeated on lets no cutoff out until a newer one is in") {
+    def d = newDriver(powerLimitWatts: 500)
+    deliver(d, frame("0006", "0000", "10", "01"))
+    knownPower(d, 0)
+    d.advance(5_000)
+    d.on()
+    saveAndApply(d)
+    expect(rpcRequests(d).isEmpty() && d.lastValue("lastSettingsWrite").toString().contains("since the plug was told to switch on"), "${rpcRequests(d)} ${d.events}")
+}
+
+check("1.6.0 readback: a reply to another request id changes nothing at any alignment") {
+    (0..<50).each { int pad ->
+        def d = powerOnSet(startUpOnOff: false)
+        d.healthCheck()
+        d.advance(3_000)
+        configReply("7", "Test Plug" + ("x" * pad), "on").each { chunk(d, it) }
+        expect(d.lastValue("powerOnState") != "on" && d.state.plugSettings.initial_state == "off", "pad ${pad}: ${d.events}")
+    }
+}
+
+check("1.6.0 health: a write that went stale during a ping round does not block recovery when the plug answers") {
+    def d = newDriver()
+    quietFor(d, 3_600_000)
+    d.state.startUpPending = [key: "initial_state", value: "off", at: d.clockMs - 30_000L]   // not stale yet
+    d.healthCheck()
+    int before = d.zigbee.reporting.size()
+    answersRead(d)
+    d.advance(61_000)
+    expect(d.state.startUpPending == null && d.zigbee.reporting.size() > before, "${d.state}")
+}
+
+check("1.6.0 health: a ping round whose job was lost is started again") {
+    def d = newDriver()
+    quietFor(d, 3_600_000)
+    d.healthCheck()
+    d.dueAt.remove("healthConfirm")
+    d.advance(900_000)
+    d.healthCheck()
+    expect(d.dueAt.healthConfirm != null, "${d.dueAt} ${d.state}")
+}
+
+check("1.6.0 health: Save Preferences sends no reporting setup to a plug marked offline") {
+    def d = newDriver()
+    quietFor(d, 3_600_000)
+    d.healthCheck(); d.advance(200_000)
+    expect(d.lastValue("healthStatus") == "offline", "${d.events}")
+    int before = d.zigbee.reporting.size()
+    d.updated(); d.advance(120_000)
+    expect(d.zigbee.reporting.size() == before, "${d.zigbee.reporting.drop(before)}")
+}
+
+check("1.6.0 health: the answer to a read does not count as that attribute's report") {
+    def d = newDriver()
+    quietFor(d, 1_900_000)
+    int before = d.zigbee.reporting.size()
+    deliver(d, frame("0006", "0000", "10", "01"))
+    deliver(d, frame("0B04", "0505", "21", hex(11960, 4)))
+    deliver(d, frame("0B04", "0508", "21", hex(100, 4)))
+    deliver(d, frame("0B04", "050B", "29", hex(10, 4)))
+    deliver(d, frame("0B04", "0300", "21", hex(6000, 4)))
+    deliver(d, frame("0702", "0000", "25", hex(1000, 12), null, "01"))
+    d.healthCheck()
+    expect(d.zigbee.reporting.size() == before + 1, "${d.zigbee.reporting.drop(before)}")
+}
+
+check("1.6.0 trip: a cutoff an earlier version kept only in cutoffWatts is what trips are judged against") {
+    def d = newDriver()
+    giveUnits(d, UNITS_020000FF)
+    d.state.cutoffWatts = 500
+    d.on(); d.advance(500); deliver(d, frame("0006", "0000", "10", "01"))
+    d.advance(120_000)                                                  // well past the quick-trip window
+    deliver(d, frame("0B04", "050B", "29", hex(495, 4)))
+    d.advance(3_000)
+    deliver(d, frame("0006", "0000", "10", "00"))
+    expect(d.lastValue("tripCount") == 1, "${d.events} ${d.logLines}")
+}
+
+check("1.6.0 trip: an off long after the timer was due, or after a delay accepted while on, is not taken for the timer") {
+    [[900_000, 600], [60_000, 60]].each { int ran, int delayNow ->
+        def d = newDriver()
+        giveUnits(d, UNITS_020000FF)
+        d.state.plugSettings = [auto_off: 600]
+        d.on(); d.advance(500); deliver(d, frame("0006", "0000", "10", "01"))
+        d.state.plugSettings = [auto_off: delayNow]
+        d.advance(ran - 500)
+        deliver(d, frame("0006", "0000", "10", "00"))
+        expect(d.logsMatching("auto-off timer").isEmpty(), "${ran} ${delayNow}: ${d.logLines}")
+    }
+}
+
+
 // --------------------------------------------------------------------------- summary
 
 println ""
