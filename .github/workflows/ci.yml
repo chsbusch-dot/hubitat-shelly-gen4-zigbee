@@ -29,6 +29,8 @@ jobs:
         run: python tests/check_package.py
       - name: No @Field initializer names another @Field
         run: python tests/check_hubitat_fields.py
+      - name: The mutation runner tells a killed mutant from a broken container
+        run: python tests/mutation/test_runner.py
 
   execution:
     runs-on: ubuntu-latest
