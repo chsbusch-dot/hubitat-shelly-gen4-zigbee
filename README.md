@@ -39,8 +39,8 @@ outlet and can switch it on with nobody in the room.
   were none. Use `tripCount` to stop a rule from switching the plug back on, not as proof that all is well.
 - Only on, off, your rules and the plug's own button or protection move the relay. Configure, Refresh, the
   settings and the Bluetooth and Wi-Fi commands leave it alone.
-- After a factory reset the plug is back at its own defaults, and the driver does not notice. See
-  [Plug settings](#plug-settings) for how to send your limits again.
+- After a factory reset the plug is back at its own defaults, and the driver does not notice. Run
+  **sendSettings** to send your values again (see [Plug settings](#plug-settings)).
 
 ## Requirements
 
@@ -107,7 +107,7 @@ Work down this list and stop when it works. The first three steps lose nothing.
 | The plug flashes slow purple, or its web page says `steering` | It is looking for a network. Start discovery on the hub. |
 | The device is called "Device" and has no states | Set its Type to *Shelly Plug US Gen4 (Zigbee)*, click Save Device, then Configure. |
 | The plug is on Zigbee but off Wi-Fi | No reset needed. Run **setWifi** on the device page. |
-| The plug is on neither Zigbee nor Wi-Fi | Start at step 1. On the Zigbee firmware the plug offers no Wi-Fi access point, so a factory reset and a switch back to Matter is the way to its web page. |
+| The plug is on neither Zigbee nor Wi-Fi | Start at step 1. Users report that the Zigbee firmware offers no Wi-Fi access point. A factory reset and a switch back to Matter then leads to the plug's web page. |
 
 ### After pairing
 
@@ -151,8 +151,10 @@ Those corrections would make the new readings wrong. The 1PM driver's leftover a
 
 Save Preferences sends the reporting setup to the plug. Of the plug's own settings (power-on state, cutoffs,
 auto-off timer, LED ring) it sends only the ones you changed, about 30 seconds later and one at a time.
+To send every entered value again, run **sendSettings**.
 Leaving a field empty keeps what the plug has, and a value outside its range is ignored with a warning in
-the log.
+the log. A limit or an auto-off time with a fraction (such as 7.5) is not sent either, and the log asks for a
+whole number.
 
 The plug starts the auto-off timer again on every switch-on, a repeated one included. A rule that sends on
 every few minutes keeps the plug on for as long as the rule runs.
@@ -184,6 +186,9 @@ every few minutes keeps the plug on for as long as the rule runs.
 
 Besides on, off, refresh and configure:
 
+- **sendSettings** sends every plug setting that is entered in the preferences, changed or not. Use it after
+  a factory reset or after a write that failed. The load checks for cutoffs apply (see
+  [Plug settings](#plug-settings)), and empty fields send nothing.
 - **identify** blinks the plug's LED for a few seconds (10 by default) so you can find it.
 - **setBluetooth** takes `on` or `off` and switches the plug's Bluetooth setting together with Shelly's RPC
   over Bluetooth. Shelly does not say whether the radio itself goes silent on `off`. The outcome shows in
@@ -193,7 +198,8 @@ Besides on, off, refresh and configure:
   in Zigbee mode too. The password goes to the plug only. The driver does not log it or save it. It sends
   the network in four steps and waits for the plug to acknowledge each one. Then it reads the plug's Wi-Fi
   back. `lastSettingsWrite` reports success only when the plug is on the network you typed with a new
-  address. Otherwise it says "not verified" and why.
+  address. Otherwise it says "not verified" and why. A plug that is already on a network of that name has
+  to be seen leaving it first. If it stays connected, that says nothing about the password you typed.
 - **wifiOff** turns the plug's Wi-Fi off again, for example after a firmware update.
 - **wifiOn** turns it back on without typing anything, for a plug that has joined a network before. Shelly
   does not document whether the plug keeps the password. If it does not join, use setWifi.
@@ -206,7 +212,7 @@ None of them touches the relay.
 
 ## Firmware updates
 
-The plug fetches firmware over Wi-Fi, also in Zigbee mode. Hubitat cannot update it over Zigbee. Give it
+The plug fetches firmware over Wi-Fi, also in Zigbee mode. No Zigbee update is offered for it. Give it
 a network with **setWifi** (or with the Shelly app over Bluetooth), wait until `wifiIp` shows an address,
 then update it from the Shelly app or from the plug's own web page at that address. The update restarts
 the plug, and it comes back as set under power-on state (see [Plug settings](#plug-settings)). Press
@@ -230,6 +236,9 @@ plug turns itself off:
 - while its recent current was at least 90% of the current limit (15 A unless you set one), or
 - while the mains, as the plug last reported it, was within 2% of the voltage limit you set.
 
+A lower limit that the driver sent and the plug never confirmed counts too, since the plug may have it.
+`lastTrip` then says "not confirmed".
+
 The recent load is taken from the plug's power (or current) readings since it was last switched on. The
 0 W it reports once or twice after cutting the load does not hide what it carried, and readings from before
 the last switch-off do not count. A steady load is reported once, and that report can arrive right before the
@@ -247,7 +256,7 @@ An off that fits none of this is reported as `physical` and not counted. It is o
 plug does not say so.
 
 Configure keeps the limits and the delay the plug confirmed. A factory reset puts the plug back at its
-defaults without telling the driver, so set your values again after one (see [Plug settings](#plug-settings)).
+defaults without telling the driver, so run **sendSettings** after one (see [Plug settings](#plug-settings)).
 
 One plug in testing had a load of about 2,000 W. It tripped two seconds after every `on`, every ten
 minutes, for hours. If you see trips, the load is too big for the plug.
@@ -256,7 +265,8 @@ minutes, for hours. If you see trips, the load is too big for the plug.
 
 Four groups of settings live in the plug: what it does after a power cut, its cutoffs (power, current,
 voltage), its auto-off timer and its LED ring. The driver writes one only after you change its value and
-save. Configure, Refresh, the health check and the radio commands never send them.
+save, or when you run **sendSettings**. Configure, Refresh, the health check and the radio commands never
+send them.
 
 Each write ends in one of these, shown in `lastSettingsWrite`:
 
@@ -270,7 +280,7 @@ Each write ends in one of these, shown in `lastSettingsWrite`:
 | not sent | Nothing went out. The log says why. |
 
 Hubitat cuts the plug's replies short, so an unconfirmed write is not rare. The driver does not count it as
-set. To send a setting again, change its value, save, then change it back and save.
+set. A save without a change does not send a failed setting again. Run **sendSettings** for that.
 
 A power, current or voltage cutoff goes out only when the plug would not trip on it at once. The driver
 needs a reading in the unit the plug itself reported, from the current reporting period and taken since the
@@ -278,14 +288,15 @@ last switch-on. It holds the write back when the load is at 90% of the new limit
 within 5% of it. The check runs again before every part of the write.
 
 **After an update from an older version** the driver keeps every value you had entered and sends none of
-them. One warning names those the plug never confirmed. Change and save them to send them.
+them. One warning names those the plug never confirmed. Run **sendSettings** to send them.
 
-**After a factory reset** the plug has lost your settings while Hubitat still shows them. Change each value,
-save, then change it back and save.
+**After a factory reset** the plug has lost your settings while Hubitat still shows them. Run
+**sendSettings**. It sends every entered value. Switch a heavy load off first, so that the load checks let
+the cutoffs through.
 
 Once a day the driver reads the power-on state back, if it has set one. When the Shelly app or the plug's web
 page has changed it, the log shows one warning and `powerOnState` shows the plug's value. The driver leaves
-it that way. An unreadable answer changes nothing. The other plug settings are not read back.
+it that way until you change the preference or run **sendSettings**. An unreadable answer changes nothing. The other plug settings are not read back.
 
 ## Reporting
 
