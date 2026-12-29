@@ -244,7 +244,10 @@ metadata {
 @Field static final Long REPORTING_AGAIN_MS = 21600000L                         // 6 h: an idle plug may skip its periodic reports
 @Field static final List<String> REPORT_CLUSTERS = ["0006", "0B04", "0702"]
 @Field static final Long CONFIG_READ_EVERY_MS = 86400000L
-@Field static final Integer CONFIG_LONG_ID = 25                                 // characters, see sendRpc
+// Characters of the text id of a config read's second and third try (0: the plain number). The plug echoes it, which
+// moves the reply 0, 17 and 34 bytes: one of the three puts the 30 bytes of the value whole into the 46 that
+// Hubitat hands over of every 50.
+@Field static final List<Integer> CONFIG_ID_LENGTHS = [0, 16, 33]
 
 // Shelly's RPC channel over Zigbee: cluster FC01 on endpoint 0xEF, profile 0xC001. A request is written
 // as its length (TxCtl, 0x0001) and its JSON text (TxData, 0x0000); the reply length is RxCtl (0x0002)
@@ -489,7 +492,14 @@ private void checkPowerOnState() {
 }
 
 /** The power-on state the plug says it runs. Warns once; nothing is sent until the next Save Preferences or Configure. */
+private String verifiedAgo() {
+    Long at = state.powerOnStateVerifiedMs as Long
+    return at == null ? "never verified" : "last verified ${Math.round((now() - at) / 3600000.0)} h ago"
+}
+
 private void comparePowerOnState(String actual) {
+    state.powerOnStateVerifiedMs = now()
+    state.unsure = ((state.unsure ?: []) as List) - ["initial_state"]
     Map done = (state.plugSettings ?: [:]) as Map
     String set = done.initial_state as String
     if (set == null || set == actual) return
@@ -760,7 +770,8 @@ private Map pendingPlugSettings() {
     Map done = (state.plugSettings ?: [:]) as Map
     List skip = (state.settingsSkip ?: []) as List
     Map current = preferenceValues(false)                        // never a value the preference no longer shows
-    return wanted.findAll { k, v -> current[k] == v && done[k] != v && !skip.contains(k) }
+    List unsure = (state.unsure ?: []) as List
+    return wanted.findAll { k, v -> current[k] == v && (done[k] != v || unsure.contains(k)) && !skip.contains(k) }
 }
 
 /** What the preferences ask of the plug; an empty one is left out, and so is a malformed or out-of-range one. */
@@ -862,6 +873,7 @@ private void dropStalePending() {
         if (pending == null) return
         Long at = pending.at as Long
         if (at != null && now() - at <= seconds * 1000L) return
+        if (key == "rpcPending" && pending.delivered) state.unsure = (((state.unsure ?: []) as List) + [pending.key]).unique()
         if (pending.key != "config") logWarn "forgetting a ${key == 'wifiPending' ? 'Wi-Fi' : 'settings'} write that never finished"
         state.remove(key)
         if (key == "wifiPending") WIFI_FRAMES.remove(device.deviceNetworkId as String)
@@ -889,6 +901,11 @@ private void startUpRefused(String detail) {
 private void settingsOutcome(String key, value, String result, String detail, boolean skipOnFail = true) {
     String what = settingLabel(key, value)
     String text = "${what}: ${result}${detail ? ' (' + detail + ')' : ''}"
+    // The plug may hold another value than the last one it confirmed: that one is then sent again if asked for.
+    Set unsure = ((state.unsure ?: []) as List) as Set
+    if (result == "accepted") unsure.remove(key)
+    else if (result == "unconfirmed" || result == "restart required") unsure.add(key)
+    state.unsure = unsure as List
     if (result == "accepted") {
         state.plugSettings = ((state.plugSettings ?: [:]) as Map) + [(key): value]
         if (CUTOFF_KEYS[key]) state[CUTOFF_KEYS[key] as String] = value     // outlives Configure: the plug keeps running it
@@ -929,14 +946,13 @@ private static String settingLabel(String key, value) {
  * (one Zigbee frame holds about 80 bytes; Zigbee2MQTT writes 40 at a time), then polls for the reply.
  * Only TxCtl goes out here; rpcWriteAcked sends each chunk once the plug has acknowledged the write before.
  */
-private void sendRpc(String method, Map params, String key, value, int attempt = 1, Integer sameId = null) {
+private void sendRpc(String method, Map params, String key, value, int attempt = 1, Integer sameId = null, boolean delivered = false, boolean partial = false) {
     // Ids 1 to 9: with a one-digit id the 46 bytes Hubitat hands over of the reply's opening still reach the key after
     // src on this plug (src is 27 characters), so the opening alone tells result from error (judgeRpcReply).
     int id = sameId != null ? sameId : (((state.rpcId ?: 0) as int) % 9) + 1
     state.rpcId = id
-    // A config read's second try carries a text id, which the plug echoes: it moves the reply along by 26 bytes, so that a
-    // value cut by the 4 bytes Hubitat drops from every 50 is whole this time, whatever the plug's name (readConfigChunk).
-    def wireId = (key == "config" && attempt > 1) ? id.toString().padRight(CONFIG_LONG_ID, "-") : id
+    int length = key == "config" ? CONFIG_ID_LENGTHS[attempt - 1] : 0
+    def wireId = length ? id.toString().padRight(length, "-") : id
     byte[] bytes = JsonOutput.toJson([id: wireId, method: method, params: params]).getBytes("UTF-8")
     List<String> chunks = []
     for (int off = 0; off < bytes.length; off += RPC_CHUNK_BYTES) {
@@ -944,7 +960,7 @@ private void sendRpc(String method, Map params, String key, value, int attempt =
         chunks << "0000" + "42" + String.format("%02X", n) + hexOf(bytes, off, n)                    // TxData chunk
     }
     state.rpcPending = [id: id, polls: 0, key: key, value: value, reply: "", method: method, params: params, attempt: attempt,
-                        chunks: chunks, sent: 0, at: now()]
+                        chunks: chunks, sent: 0, at: now(), out: 0, delivered: delivered, partial: partial, wireId: wireId.toString()]
     logDebug "RPC ${method} ${params}"
     runIn(RPC_TIMEOUT_SECONDS, "rpcTimeout")
     sendZigbee([rpcFrame("02", "0100" + "23" + le32(bytes.length))])                                // TxCtl: length
@@ -972,9 +988,12 @@ private void rpcWriteAcked() {
         // next TxCtl starts a new one.
         String blocker = retryBlocker(pending)
         if (blocker) {
-            rpcResult("not sent", blocker)
+            rpcStopped(pending, blocker)
             return
         }
+        pending.out = sent + 1
+        if (pending.out == chunks.size()) pending.delivered = true              // the plug may run it from here on
+        state.rpcPending = pending
         sendZigbee([rpcFrame("02", chunks[sent])])
         runIn(RPC_TIMEOUT_SECONDS, "rpcTimeout")                                // each acknowledged chunk restarts the clock
     } else {
@@ -1002,19 +1021,35 @@ void rpcPoll() {
 void rpcTimeout() {
     Map pending = state.rpcPending as Map
     if (pending == null) return
-    if (((pending.attempt ?: 1) as int) < RPC_ATTEMPTS) {
+    long left = (pending.at as Long) + RPC_TIMEOUT_SECONDS * 1000L - now()
+    if (left > 1000L) {                                                        // a callback that was queued before the last progress
+        runIn((int) ((left + 999L) / 1000L), "rpcTimeout")
+        return
+    }
+    int attempt = (pending.attempt ?: 1) as int
+    int attempts = pending.key == "config" ? CONFIG_ID_LENGTHS.size() : RPC_ATTEMPTS
+    if (attempt < attempts) {
         String reason = retryBlocker(pending)
         if (reason) {
-            rpcResult("not sent", reason)
+            rpcStopped(pending, reason)
             return
         }
         logDebug "RPC ${pending.method}: no readable answer, asking once more"
         unschedule("rpcPoll")
-        sendRpc(pending.method as String, pending.params as Map, pending.key as String, pending.value, ((pending.attempt ?: 1) as int) + 1, pending.id as Integer)
+        sendRpc(pending.method as String, pending.params as Map, pending.key as String, pending.value, attempt + 1, pending.id as Integer,
+                pending.delivered == true, pending.partial == true || ((pending.out ?: 0) as int) > 0)
         return
     }
     String again = pending.key == "bluetooth" ? "run setBluetooth again" : (pending.key == "wifi" ? "run ${pending.value == 'on' ? 'wifiOn' : 'wifiOff'} again".toString() : "Save Preferences sends it again")
-    rpcResult("unconfirmed", "no readable answer in ${RPC_ATTEMPTS} tries; ${again}")
+    if (pending.delivered) rpcResult("unconfirmed", "no readable answer in ${attempts} tries; ${again}")
+    else rpcStopped(pending, "the plug did not acknowledge the whole request in ${attempts} tries; ${again}")
+}
+
+/** A request that goes no further: what of it the plug can have decides what it is called. */
+private void rpcStopped(Map pending, String reason) {
+    if (pending.delivered) rpcResult("unconfirmed", "all of it was sent, the answer is missing, and it is not sent again: ${reason}")
+    else if (pending.partial || ((pending.out ?: 0) as int) > 0) rpcResult("partially sent", reason)
+    else rpcResult("not sent", reason)
 }
 
 private void rpcResult(String result, String detail) {
@@ -1024,7 +1059,8 @@ private void rpcResult(String result, String detail) {
     unschedule("rpcPoll")
     unschedule("rpcTimeout")
     if (pending.key == "config") {                                              // a read: nothing was written, nothing to report
-        logDebug "reading the plug's settings: ${result}${detail ? ' (' + detail + ')' : ''}"
+        if (result == "read") logDebug "reading the plug's settings: ${detail}"
+        else logInfo "the plug's power-on state could not be read back and stays unverified (${verifiedAgo()})"
         return
     }
     settingsOutcome(pending.key as String, pending.value, result, detail)
@@ -1044,10 +1080,20 @@ private String shellyFrame(String cluster, String command, String body) {
 
 /** FC01 frames: write and default responses to the request, read responses with the reply. */
 private void parseRpc(Map descMap) {
+    // Only the plug's own RPC answers: its endpoint, profile and manufacturer, server to client, where Hubitat says.
+    // Hubitat hands over no ZCL sequence number, so an acknowledgement cannot be matched to the write it answers.
+    Map seen = [endpoint: descMap.sourceEndpoint ?: descMap.endpoint, profileId: descMap.profileId,
+                manufacturerId: descMap.manufacturerId == "0000" && descMap.command == "0B" ? null : descMap.manufacturerId, direction: descMap.direction]
+    Map expected = [endpoint: "EF", profileId: "C001", manufacturerId: "1490", direction: "01"]
+    if (expected.any { k, v -> seen[k] != null && !(seen[k] as String).equalsIgnoreCase(v as String) }) {
+        logDebug "RPC: a frame that is not an answer of the plug's, ignored: ${descMap}"
+        return
+    }
     String command = (descMap.command as String)?.toUpperCase()
     List<String> d = (descMap.data ?: []) as List<String>
     if (command == "04") {
-        if (d && d[0] != "00") {
+        if (!d) return                                                          // says nothing about any write
+        if (d[0] != "00") {
             rpcResult("refused", "the plug rejected the request frame: ${zclStatus(d[0])}")
         } else {
             rpcWriteAcked()
@@ -1106,11 +1152,28 @@ private void handleRpcChunk(String text) {
     judgeRpcReply()
 }
 
-/** One chunk of the plug's switch settings: used only if the power-on state stands in it whole, never pieced together. */
+/**
+ * One chunk of the plug's switch settings. The value counts only if it stands in a chunk whole, never pieced together,
+ * and only once the opening of the reply shows this try's own id; the two can arrive in either order.
+ */
 private void readConfigChunk(String text) {
+    Map pending = state.rpcPending as Map
+    def id = text =~ /^\{"id":("[^"]*"|\d+)[,}]/
+    if (id.find()) {
+        if (id.group(1).replace('"', '') != (pending.wireId as String)) {
+            logDebug "RPC reply ${id.group(1)} is not ours (${pending.wireId})"
+            pending.remove("value")                                             // whatever came before it was its own
+            pending.ours = false
+            state.rpcPending = pending
+            return
+        }
+        pending.ours = true
+    }
     def found = text =~ /"initial_state"\s*:\s*"(off|on|restore_last|match_input)"/
-    if (!found.find()) return
-    String actual = found.group(1) == "restore_last" ? "previous" : found.group(1)
+    if (found.find()) pending.value = found.group(1) == "restore_last" ? "previous" : found.group(1)
+    state.rpcPending = pending
+    if (!pending.ours || !pending.value) return
+    String actual = pending.value as String
     rpcResult("read", "power-on state ${actual}")
     if (actual != "match_input") sendEvent(name: "powerOnState", value: actual)
     comparePowerOnState(actual)
@@ -1154,7 +1217,9 @@ private void judgeRpcReply() {
         def code = (head + tail) =~ /"code":(-?\d+)/
         rpcResult("refused", code.find() ? "error ${code.group(1)}" : "error, its code cut off")
     } else if (accepted) {
-        rpcResult("accepted", null)
+        boolean restart = (head + tail).contains('"restart_required":true') || lengthIs(head, "true", pending)
+        rpcResult(restart ? "restart required" : "accepted",
+                  restart ? "the plug stored it and applies it after a restart; the driver never restarts it, unplug it when convenient" : null)
     } else {
         logDebug "RPC reply not judged yet: ${head}${tail}"
     }
@@ -1168,12 +1233,15 @@ private void judgeRpcReply() {
  * this is the last resort for an opening cut before the key; this plug's ids and src keep it from ever being needed.
  */
 private static boolean successLengthMatches(String head, String tail, Map pending) {
+    return lengthIs(head, tail.contains('"restart_required":true') ? "true" : "false", pending)
+}
+
+private static boolean lengthIs(String head, String restartRequired, Map pending) {
     Long len = pending.replyLength as Long
     def id = head =~ /^\{"id":(\d+)/
     def src = head =~ /"src":"([^"]*)"/
     if (len == null || !id.find() || !src.find()) return false
-    String value = tail.contains('"restart_required":true') ? "true" : "false"
-    int expected = '{"id":'.length() + id.group(1).length() + ',"src":"'.length() + src.group(1).length() + '","result":{"restart_required":'.length() + value.length() + '}}'.length()
+    int expected = '{"id":'.length() + id.group(1).length() + ',"src":"'.length() + src.group(1).length() + '","result":{"restart_required":'.length() + restartRequired.length() + '}}'.length()
     return len == expected
 }
 

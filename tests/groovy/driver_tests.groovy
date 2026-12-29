@@ -1299,13 +1299,13 @@ check("plug settings: a cutoff is not retried once the load rose or the preferen
     expect(rpcRequests(d) == ['{"id":1,"method":"Switch.SetConfig","params":{"id":0,"config":{"power_limit":500}}}'], "${rpcRequests(d)}")
     deliver(d, frame("0006", "0000", "10", "01")); knownPower(d, 1500)                       // no answer, and the load rose
     d.advance(25_000)
-    expect(rpcRequests(d).size() == 1 && d.lastValue("lastSettingsWrite") == "power limit 500 W: not sent (the plug is drawing 1500.0 W and would switch itself off)", "${d.events}")
+    expect(rpcRequests(d).size() == 1 && d.lastValue("lastSettingsWrite") == "power limit 500 W: unconfirmed (all of it was sent, the answer is missing, and it is not sent again: the plug is drawing 1500.0 W and would switch itself off)", "${d.events}")
     def e = newDriver(powerLimitWatts: 500)
     knownPower(e, 100)
     e.updated(); e.advance(30_000)
     e.settings.remove("powerLimitWatts")                                                     // cleared and saved meanwhile
     e.advance(25_000)
-    expect(rpcRequests(e).size() == 1 && e.lastValue("lastSettingsWrite") == "power limit 500 W: not sent (the preference changed in the meantime)", "${e.events}")
+    expect(rpcRequests(e).size() == 1 && e.lastValue("lastSettingsWrite") == "power limit 500 W: unconfirmed (all of it was sent, the answer is missing, and it is not sent again: the preference changed in the meantime)", "${e.events}")
     def f = newDriver(powerLimitWatts: 500)                                                  // never reported its draw
     f.updated(); f.advance(30_000)
     expect(rpcRequests(f).isEmpty() && f.lastValue("lastSettingsWrite") == "power limit 500 W: not sent (the plug has not reported its power draw yet; refresh, then save again)", "${f.events}")
@@ -1476,9 +1476,9 @@ check("plug settings: a default response to a read is not a refusal; one to a wr
     def d = newDriver()
     knownPower(d, 0)
     d.setBluetooth("on"); d.advance(2_000)
-    deliver(d, catchall("FC01", "0B", ["00", "86"], "C001"))                                 // a poll's read answered unsupported attribute
+    deliver(d, catchall("FC01", "0B", ["00", "86"], "C001") + [sourceEndpoint: "EF"])                                 // a poll's read answered unsupported attribute
     expect(d.state.rpcPending != null && d.lastValue("lastSettingsWrite") == null, "still waiting: ${d.events}")
-    deliver(d, catchall("FC01", "0B", ["02", "84"], "C001"))
+    deliver(d, catchall("FC01", "0B", ["02", "84"], "C001") + [sourceEndpoint: "EF"])
     expect(d.lastValue("lastSettingsWrite") == "Bluetooth on: refused (the plug answered unsupported manufacturer-specific command)", "${d.events}")
     def w = newDriver()
     w.setWifi("Home Net", "correct horse 42")
@@ -1649,7 +1649,7 @@ check("plug settings: the cutoff guard runs before every chunk: a load that rose
     expect(d.state.rpcPending?.sent == 1 && rpcRequests(d)[0].length() == 40, "${d.state.rpcPending}")
     knownPower(d, 1500)                                                                      // the heater came on
     deliver(d, rpcWriteAck)                                                                  // the first chunk acknowledged
-    expect(d.state.rpcPending == null && d.lastValue("lastSettingsWrite") == "power limit 500 W: not sent (the plug is drawing 1500.0 W and would switch itself off)", "${d.events}")
+    expect(d.state.rpcPending == null && d.lastValue("lastSettingsWrite") == "power limit 500 W: partially sent (the plug is drawing 1500.0 W and would switch itself off)", "${d.events}")
     expect(rpcRequests(d).size() == 1 && rpcRequests(d)[0].length() == 40, "the transfer stopped after one chunk: ${rpcRequests(d)}")
     expect(d.state.settingsSkip == ["power_limit"], "not tried again before the next Save: ${d.state.settingsSkip}")
     d.advance(60_000)
@@ -1661,7 +1661,7 @@ check("plug settings: the cutoff guard runs before every chunk: a load that rose
     deliver(e, rpcWriteAck)
     e.settings.remove("powerLimitWatts")                                                     // cleared and saved meanwhile
     deliver(e, rpcWriteAck)
-    expect(e.state.rpcPending == null && e.lastValue("lastSettingsWrite") == "power limit 500 W: not sent (the preference changed in the meantime)", "${e.events}")
+    expect(e.state.rpcPending == null && e.lastValue("lastSettingsWrite") == "power limit 500 W: partially sent (the preference changed in the meantime)", "${e.events}")
     expect(e.state.settingsSkip == null, "nothing to skip, the preference is gone: ${e.state.settingsSkip}")
 }
 
@@ -1672,7 +1672,7 @@ check("plug settings: a preference saved while the old write was still out is se
     d.advance(10_000)
     d.settings.powerLimitWatts = 800; d.updated()                                            // saved 10 s in
     d.advance(15_000)                                                                        // the old write's 25 s run out
-    expect(d.lastValue("lastSettingsWrite") == "power limit 500 W: not sent (the preference changed in the meantime)", "${d.events}")
+    expect(d.lastValue("lastSettingsWrite") == "power limit 500 W: unconfirmed (all of it was sent, the answer is missing, and it is not sent again: the preference changed in the meantime)", "${d.events}")
     expect(d.state.settingsSkip == null, "the failure belongs to 500 W, not to the key: ${d.state.settingsSkip}")
     d.advance(2_000)
     expect(rpcRequests(d).size() == 2 && rpcRequests(d)[1].contains('"power_limit":800'), "800 W goes out: ${rpcRequests(d)}")
@@ -1830,7 +1830,7 @@ check("plug settings: a tail-only success needs the exact length for the restart
     rpcLength(e, 80)
     deliver(e, rpcReply('{"id":1,"src":"shellyplugusg4-aabbcc0000011","', 50))
     deliver(e, rpcReply('lt":{"restart_required":true}}', 30))
-    expect(e.lastValue("lastSettingsWrite") == "power limit 1800 W: accepted", "${e.events}")
+    expect(e.lastValue("lastSettingsWrite").startsWith("power limit 1800 W: restart required ("), "${e.events}")
 }
 
 check("trip: the load counts only readings since the plug was switched on; an earlier cycle's 2000 W is not this cycle's") {
@@ -2438,8 +2438,8 @@ check("power-on check: over RPC a value cut in the first reply is read whole in 
     expect(d.state.rpcPending != null && d.logsMatching("changed outside Hubitat").isEmpty(), "a cut value is not guessed: ${d.logLines}")
     d.advance(40_000)
     List<String> asked = rpcRequests(d)
-    expect(asked.size() == 2 && asked[1] == '{"id":"' + "1".padRight(25, "-") + '","method":"Switch.GetConfig","params":{"id":0}}', "${asked}")
-    sendConfig(d, '"' + "1".padRight(25, "-") + '"', "on")
+    expect(asked.size() == 2 && asked[1] == '{"id":"' + "1".padRight(16, "-") + '","method":"Switch.GetConfig","params":{"id":0}}', "${asked}")
+    sendConfig(d, '"' + "1".padRight(16, "-") + '"', "on")
     expect(d.state.rpcPending == null && d.lastValue("powerOnState") == "on", "${d.state} ${d.events}")
     expect(d.logsMatching("the plug's power-on state is on, not off as this driver set it").size() == 1, "${d.logLines}")
     expect(d.lastValue("lastSettingsWrite") == null && d.zigbee.switchCommands.isEmpty(), "a read is no settings write: ${d.events}")
@@ -2451,7 +2451,11 @@ check("power-on check: over RPC the same value, restore_last included, stays sil
         d.state.plugSettings = [initial_state: shown]
         d.healthCheck()
         d.advance(3_000)
-        sendConfig(d, '"' + "1".padRight(25, "-") + '"', raw)
+        sendConfig(d, "1", raw)
+        if (d.state.rpcPending != null) {                         // cut: the next try moves the reply
+            d.advance(30_000)
+            sendConfig(d, '"' + "1".padRight(16, "-") + '"', raw)
+        }
         expect(d.lastValue("powerOnState") == shown && d.logLines.every { !it.startsWith("WARN") }, "${raw}: ${d.events} ${d.logLines}")
         expect(d.state.plugSettings == [initial_state: shown] && d.state.rpcPending == null, "${d.state}")
     }
@@ -2775,6 +2779,162 @@ check("1.6.0 preferences: a malformed or negative value is ignored, not read as 
         saveAndApply(d)
         expect(rpcRequests(d).isEmpty() && d.logsMatching("autoOffSeconds = ${bad} is not a number").size() == 1, "${bad}: ${rpcRequests(d)} ${d.logLines}")
     }
+}
+
+// --------------------------------------------------------------------------- 1.6.0 RPC outcomes and transport
+
+def savedLimit = { Map prefs = [powerLimitWatts: 500] ->
+    def d = newDriver(prefs)
+    d.onHubCommand = null
+    deliver(d, frame("0006", "0000", "10", "00"))
+    knownPower(d, 0)
+    d.updated()
+    d.advance(30_000)
+    assert d.state.rpcPending != null
+    d
+}
+def ackAll = { d -> (d.state.rpcPending.chunks.size() + 1).times { deliver(d, rpcWriteAck) } }
+def replyWith = { d, String result ->
+    String text = '{"id":' + d.state.rpcPending.id + ',"src":"shellyplugusg4-aabbcc000001",' + result + '}'
+    d.advance(2_000)
+    rpcLength(d, text.length())
+    (0..<text.length()).step(50).each { int at -> chunk(d, text.substring(at, Math.min(at + 46, text.length()))) }
+}
+
+check("1.6.0 rpc: a fully sent request whose answer is lost and may not be repeated is unconfirmed, not 'not sent'") {
+    def d = savedLimit()
+    ackAll(d)
+    knownPower(d, 900)                                          // the retry is now unsafe
+    d.advance(30_000)
+    String last = d.lastValue("lastSettingsWrite")
+    expect(last.startsWith("power limit 500 W: unconfirmed (") && d.state.plugSettings?.power_limit == null, last)
+}
+
+check("1.6.0 rpc: a request stopped between chunks is partially sent; one never acknowledged is not sent") {
+    def d = savedLimit()
+    deliver(d, rpcWriteAck)
+    deliver(d, rpcWriteAck)                                     // the first chunk is in
+    knownPower(d, 900)
+    deliver(d, rpcWriteAck)
+    expect(d.lastValue("lastSettingsWrite").startsWith("power limit 500 W: partially sent ("), d.lastValue("lastSettingsWrite"))
+    def e = savedLimit()
+    e.advance(60_000)
+    expect(e.lastValue("lastSettingsWrite").startsWith("power limit 500 W: not sent ("), e.lastValue("lastSettingsWrite"))
+}
+
+check("1.6.0 rpc: after an unconfirmed write, saving the last confirmed value again does send it") {
+    def d = savedLimit()
+    d.state.plugSettings = [power_limit: 1500]; d.state.cutoffWatts = 1500
+    ackAll(d)
+    d.advance(60_000)
+    expect(d.lastValue("lastSettingsWrite").startsWith("power limit 500 W: unconfirmed") && d.state.plugSettings.power_limit == 1500, "${d.events} ${d.state}")
+    d.hubCommands.clear()
+    d.settings.powerLimitWatts = 1500
+    d.updated(); d.advance(30_000)
+    expect(d.state.rpcPending?.value == 1500, "the plug may be running 500 W: ${d.state}")
+}
+
+check("1.6.0 rpc: restart_required is reported, not taken as the running setting, and nothing restarts the plug") {
+    def d = savedLimit()
+    ackAll(d)
+    replyWith(d, '"result":{"restart_required":true}')
+    expect(d.lastValue("lastSettingsWrite").startsWith("power limit 500 W: restart required"), "${d.lastValue('lastSettingsWrite')} ${d.logLines}")
+    expect(d.state.plugSettings?.power_limit == null && d.state.cutoffWatts == null, "${d.state}")
+    d.advance(120_000)
+    expect(d.state.rpcPending == null && !d.sentCommands().any { it.contains("Reboot") }, "no resend loop: ${d.state}")
+}
+
+check("1.6.0 rpc: an empty acknowledgement and a frame from another endpoint or manufacturer advance nothing") {
+    def d = savedLimit()
+    d.hubCommands.clear()
+    deliver(d, rpcWriteAck + [data: []])
+    deliver(d, rpcWriteAck + [sourceEndpoint: "01"])
+    deliver(d, rpcWriteAck + [manufacturerId: "1234"])
+    deliver(d, rpcWriteAck + [direction: "00"])
+    expect(d.hubCommands.isEmpty() && d.state.rpcPending.sent == 0, "${d.hubCommands}")
+}
+
+check("1.6.0 rpc: an early timeout callback does not restart a request that is making progress") {
+    def d = savedLimit()
+    d.advance(20_000)
+    deliver(d, rpcWriteAck)
+    d.hubCommands.clear()
+    d.rpcTimeout()
+    expect(d.hubCommands.isEmpty() && d.state.rpcPending.attempt == 1, "${d.hubCommands}")
+}
+
+check("1.6.0 rpc: a write interrupted by a hub restart is remembered as possibly applied") {
+    def d = savedLimit()
+    ackAll(d)
+    d.unschedule("rpcTimeout"); d.unschedule("rpcPoll")
+    d.advance(600_000)
+    d.applyPlugSettings()
+    expect((d.state.unsure ?: []).contains("power_limit"), "${d.state}")
+}
+
+/** A Switch.GetConfig reply as Hubitat hands it over: 46 of every 50 bytes. */
+def configReply = { String wireId, String name, String value ->
+    String text = '{"id":' + wireId + ',"src":"shellyplugusg4-aabbccddeeff","result":{"id":0, "name":"' + name + '","initial_state":"' + value + '", "auto_on":false,"auto_on_delay":60.00,"auto_off":false}}'
+    (0..<text.length()).step(50).collect { int at -> text.substring(at, Math.min(at + 46, text.length())) }
+}
+def wireIdOf = { d ->
+    def m = rpcRequests(d).last() =~ /^\{"id":("[^"]*"|\d+)/
+    assert m.find()
+    m.group(1)
+}
+
+check("1.6.0 readback: restore_last is read whole at every one of the 50 alignments") {
+    List<Integer> missed = []
+    (0..<50).each { int pad ->
+        def d = powerOnSet(startUpOnOff: false)
+        d.state.plugSettings = [initial_state: "previous"]
+        d.healthCheck()
+        String name = "Living Room Outlet A" + ("x" * pad)
+        for (int attempt = 0; attempt < 3 && d.state.rpcPending != null; attempt++) {
+            d.advance(3_000)
+            configReply(wireIdOf(d), name, "restore_last").each { chunk(d, it) }
+            if (d.state.rpcPending != null) d.advance(26_000)
+        }
+        if (d.lastValue("powerOnState") != "previous" || d.state.powerOnStateVerifiedMs == null) missed << pad
+    }
+    expect(missed.isEmpty(), "missed ${missed.size()} of 50: ${missed}")
+}
+
+check("1.6.0 readback: a reply to another request changes nothing; an unread one keeps the last verified time") {
+    def d = powerOnSet(startUpOnOff: false)
+    d.state.powerOnStateVerifiedMs = 5L
+    d.healthCheck()
+    d.advance(3_000)
+    configReply("7", "Test Plug", "on").each { chunk(d, it) }
+    expect(d.lastValue("powerOnState") != "on" && d.state.plugSettings.initial_state == "off", "${d.events} ${d.state}")
+    d.advance(120_000)
+    expect(d.state.rpcPending == null && d.state.powerOnStateVerifiedMs == 5L, "${d.state}")
+    expect(d.logsMatching("could not be read back").size() == 1, "${d.logLines}")
+}
+
+check("1.6.0 readback: the value arriving before the opening counts once the opening is ours") {
+    def d = powerOnSet(startUpOnOff: false)
+    d.healthCheck()
+    d.advance(3_000)
+    String id = wireIdOf(d)
+    List chunks = (0..<50).collect { int pad -> configReply(id, "Test Plug" + ("x" * pad), "on") }
+                         .find { List c -> c.findIndexOf { it.contains('"initial_state":"on"') } > 0 }
+    int at = chunks.findIndexOf { it.contains('"initial_state":"on"') }
+    chunk(d, chunks[at])
+    expect(d.state.rpcPending != null && d.lastValue("powerOnState") != "on", "not ours yet: ${d.events}")
+    chunk(d, chunks[0])
+    expect(d.state.rpcPending == null && d.lastValue("powerOnState") == "on", "${d.state} ${d.events}")
+}
+
+check("1.6.0 rpc: duplicate and stale acknowledgements never make an outcome, and send nothing past the request") {
+    def d = savedLimit()
+    ackAll(d)
+    d.hubCommands.clear()
+    5.times { deliver(d, rpcWriteAck) }
+    expect(d.hubCommands.isEmpty() && d.lastValue("lastSettingsWrite") == null && d.state.plugSettings?.power_limit == null, "${d.hubCommands} ${d.events}")
+    replyWith(d, '"result":{"restart_required":false}')
+    deliver(d, rpcWriteAck)
+    expect(d.state.rpcPending == null && d.lastValue("lastSettingsWrite") == "power limit 500 W: accepted", "${d.events}")
 }
 
 // --------------------------------------------------------------------------- summary
