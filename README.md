@@ -176,7 +176,7 @@ every few minutes keeps the plug on for as long as the rule runs.
 | `lightLevel` | | `dark`, `twilight` or `bright`, from the plug's light sensor (firmware 2.0.1 and later). |
 | `powerOnState` | | What the plug does after a power cut, as last read from the plug or accepted by it. |
 | `lastSettingsWrite` | | The outcome of the last plug setting or radio command sent (see [Plug settings](#plug-settings)). |
-| `bluetooth` | | `on` or `off`: the last setBluetooth the plug accepted, not a reading of its radio. Configure clears it, since a reset plug forgets the setting. |
+| `bluetooth` | | `on` or `off`: the last RPC over Bluetooth setting the plug accepted, not a reading of its radio. Configure clears it, since a reset plug forgets the setting. |
 | `wifiStatus` | | The plug's Wi-Fi as the plug reports it, for example `connecting` or `got ip`. |
 | `wifiIp` | | The plug's Wi-Fi address, or `none` while it has none. |
 | `wifiNetwork` | | The Wi-Fi network the plug is set to join, or `none`, as last read from the plug. |
@@ -190,23 +190,31 @@ Besides on, off, refresh and configure:
   a factory reset or after a write that failed. The load checks for cutoffs apply (see
   [Plug settings](#plug-settings)), and empty fields send nothing.
 - **identify** blinks the plug's LED for a few seconds (10 by default) so you can find it.
-- **setBluetooth** takes `on` or `off` and switches the plug's Bluetooth setting together with Shelly's RPC
-  over Bluetooth. Shelly does not say whether the radio itself goes silent on `off`. The outcome shows in
+- **setBluetooth** takes `on` or `off` and switches Shelly's RPC access over Bluetooth, which the Shelly app
+  uses to set the plug up. It does not switch the radio off. Shelly removed the setting for that in firmware
+  2.0.0. On older firmware the driver sends the old Bluetooth setting too. The outcome shows in
   `lastSettingsWrite` and `bluetooth`.
 - **setWifi** gives the plug a Wi-Fi network: type the network name and its password (leave the password
   empty for an open network). Capital letters count in both. The plug needs Wi-Fi to update its firmware,
   in Zigbee mode too. The password goes to the plug only. The driver does not log it or save it. It sends
   the network in four steps and waits for the plug to acknowledge each one. Then it reads the plug's Wi-Fi
-  back. `lastSettingsWrite` reports success only when the plug is on the network you typed with a new
-  address. Otherwise it says "not verified" and why. A plug that is already on a network of that name has
-  to be seen leaving it first. If it stays connected, that says nothing about the password you typed.
+  back. `lastSettingsWrite` first says "accepted" and that the connection is being checked. After a minute
+  or so it says "connected" with the address, or "not verified" and why. "Connected" means only that: the
+  plug reports a connection and an address. The address can be the same one as before. The plug does not say
+  which network it is on, and that can be a second network you saved in Shelly's app. The password can be
+  written but never read back, so the driver cannot tell you whether it was right. To check the network, look
+  in your router or on the plug's own web page.
 - **wifiOnOff** turns the plug's Wi-Fi off, for example after a firmware update, or back on without typing
   anything, for a plug that has joined a network before. Shelly does not document whether the plug keeps the
-  password. If it does not join, use setWifi. Before 1.7.0 these were two commands, wifiOn and wifiOff. A rule
-  that uses one of them has to be changed to wifiOnOff.
+  password, and the driver cannot check it: an accepted "on" says nothing about the saved network or its
+  password. Look for "connected" in `lastSettingsWrite`. A plug without a saved network ends as "not verified":
+  use setWifi for it. Before 1.7.0 these were two commands, wifiOn and wifiOff. A rule that uses one of them has
+  to be changed to wifiOnOff.
 
 The Wi-Fi commands concern the plug's first Wi-Fi network only, not the second one Shelly's app offers. One
-runs at a time: while one is under way, the next is refused and says so. After each of them `wifiStatus` and
+runs at a time: while one is under way, the next is refused and says so. If only the connection check of the
+last one is still running, the new command replaces it, and `lastSettingsWrite` says that the old one was not
+verified. After each of them `wifiStatus` and
 `wifiIp` show what the plug reports. Every command here reaches a plug only while it is on Zigbee.
 
 None of them touches the relay.
@@ -276,20 +284,26 @@ Each write ends in one of these, shown in `lastSettingsWrite`:
 | accepted | The plug took the setting. |
 | accepted, restart required | The plug took it and applies it after a restart. The driver never restarts the plug. |
 | refused | The plug said no. |
-| unconfirmed | Everything was sent and no readable answer came back. The plug may have the setting. |
+| unconfirmed | Everything was sent and no readable answer came back, or a repeat was refused after the first answer was lost. The plug may have the setting. |
 | partially sent | The plug got part of the request, which it should not act on. |
 | not sent | Nothing went out. The log says why. |
 
 Hubitat cuts the plug's replies short, so an unconfirmed write is not rare. The driver does not count it as
-set. A save without a change does not send a failed setting again. Run **sendSettings** for that.
+set. A save without a change does not send a failed setting again. Run **sendSettings** for that. While a
+cutoff is unconfirmed, the driver judges trips by the lower of the old and the new limit.
+
+If the plug has never answered, or is offline, when you save, the settings wait and go out once it answers.
 
 A power, current or voltage cutoff goes out only when the plug would not trip on it at once. The driver
 needs a reading in the unit the plug itself reported, from the current reporting period and taken since the
-last switch-on. It holds the write back when the load is at 90% of the new limit or more, or the mains
+last switch-on, also when that switch-on was not confirmed. A current limit needs a current reading and a
+voltage limit a voltage reading. It holds the write back when the load is at 90% of the new limit or more, or the mains
 within 5% of it. The check runs again before every part of the write.
 
 **After an update from an older version** the driver keeps every value you had entered and sends none of
-them. One warning names those the plug never confirmed. Run **sendSettings** to send them.
+them, whether the first thing after the update is a save, a Refresh, a Configure or a report from the plug.
+One warning names those the plug never confirmed. Change one and save, or run **sendSettings** to send them
+all.
 
 **After a factory reset** the plug has lost your settings while Hubitat still shows them. Run
 **sendSettings**. It sends every entered value. Switch a heavy load off first, so that the load checks let
@@ -374,6 +388,8 @@ adjustment settings and please open an issue (see Help below) with the plug's fi
 Questions and bug reports: [open an issue](https://github.com/chsbusch-dot/hubitat-shelly-gen4-zigbee/issues) on GitHub. For a
 wrong reading, include the plug's firmware (the `softwareBuild` and `firmwareMT` data values) and the log
 lines from Configure.
+
+The release notes of every version are in [CHANGELOG.md](CHANGELOG.md).
 
 ## Credits
 

@@ -19,7 +19,7 @@
  * Outlet tests the relay with an off/on cycle while configuring.
  *
  * Shelly's RPC channel over Zigbee (cluster 0xFC01) is used only to write optional settings (power, current
- * and voltage limits, auto-off timer, power-on state, LED, Bluetooth, Wi-Fi on and off); readings never depend on it,
+ * and voltage limits, auto-off timer, power-on state, LED, RPC over Bluetooth, Wi-Fi on and off); readings never depend on it,
  * because Hubitat cuts its replies short.
  * Shelly's Wi-Fi setup cluster (0xFC02) gives the plug a network, which its firmware updates need.
  *
@@ -29,88 +29,24 @@
  * Copyright 2026 Chris Busch
  * Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0)
  *
- * 1.0.0  2026-10-12  First release (WOR-758)
- * 1.0.1  2026-10-15  Health check pings before it marks a plug offline (WOR-777)
- * 1.1.0  2026-10-15  Identify, light level, trip detection, power-on state and power limit settings,
- *                    power factor where offered (WOR-759)
- * 1.2.0  2026-10-15  setBluetooth command, for the Shelly app (Wi-Fi setup, firmware updates); RPC
- *                    request chunks wait for the plug's acknowledgement, an unanswered write is asked
- *                    once more (WOR-780)
- * 1.3.0  2026-10-15  setWifi command, wifiStatus and wifiIp, over Shelly's Wi-Fi setup cluster (WOR-781)
- * 1.3.1  2026-10-15  setWifi no longer writes DHCP (read-only on the plug, which refused the whole setup);
- *                    0.0.0.0 counts as no Wi-Fi address; wifiNetwork shows the network the plug is set to join
- * 1.3.2  2026-10-15  an RPC reply cut at the key after src (two-digit request id) is judged from its tail (WOR-784)
- * 1.4.0  2026-10-15  LED ring colour, mode and night mode as preferences (PLUGS_UI over RPC). Review fixes: a quick trip
- *                    needs a hub-sent on or some load; a write that never finished expires; an RPC retry keeps its id and
- *                    chunks before the first poll are ignored; a firmware change is noticed once; Configure forgets the
- *                    Bluetooth attribute; more ZCL types decoded (WOR-786)
- * 1.4.1  2026-10-15  Review fixes: a cutoff is re-checked against the load before every attempt and not sent while
- *                    the draw is unknown; Wi-Fi setup waits for a quiet channel and ignores stray acknowledgements;
- *                    a feature reported late gets its reporting; a refused power-on write stays on RPC; a trip under
- *                    load uses the recent load; an empty Wi-Fi password clears the old one; a firmware change probes
- *                    the optional features again; network names decode as UTF-8 (WOR-793)
- * 1.4.2  2026-10-15  a 0 W report right before an off no longer hides a trip; a stale Wi-Fi error no longer cancels a
- *                    setup that has not started yet (WOR-793)
- * 1.4.3  2026-10-15  trips judged on the recent load and the confirmed cutoff; a tail-only RPC success must match the
- *                    reply length; a cutoff needs a power reading since the last switch-on, in the plug's own watts;
- *                    default responses to reads are not refusals; each acknowledged chunk restarts the write timeout;
- *                    only 00 and 01 are switch states (WOR-793)
- * 1.4.4  2026-10-15  Fourth review: the cutoff guard runs again before every chunk and needs a reading from the current
- *                    reporting period; a preference saved while an old write was out is not skipped with it; the driver
- *                    sends its Wi-Fi reads itself, so the quiet window is measured from the real send; an RPC reply is
- *                    judged by its opening, by its tail only with the reply length, and again when the length comes last;
- *                    trips keep a few readings, so two 0 W reports still show the load; Configure keeps the confirmed
- *                    cutoff; Bluetooth off also clears rpc.enable; a default response refusing the power-on write falls
- *                    back to RPC; each Wi-Fi frame gets its own 30 s (WOR-793)
- * 1.4.5  2026-10-15  Fifth review: request ids stay 1 to 9, so the cut-short opening always shows the outcome on this
- *                    plug; a tail-only success needs the exact length for its own restart_required value; the trip load
- *                    counts only readings since the last switch-on and falls back to the last reading after an upgrade;
- *                    Configure and Save carry a cutoff confirmed under 1.4.3 into cutoffWatts; a Wi-Fi setup that is
- *                    still being acknowledged is not forgotten after 60 s (WOR-798)
- * 1.4.6  2026-10-15  Review of 1.4.5: a cycle whose only power report was parsed before its on report (or whose on
- *                    report was lost) starts from the newest reading of the current reporting period, so the trip
- *                    is still counted; a reply to another request also drops its length (WOR-801)
- * 1.5.0  2026-10-20  Auto-off timer, current limit and voltage limit as plug settings (Switch.SetConfig), each limit
- *                    guarded like the power limit; wifiOff command (WiFi.SetConfig); an off by the auto-off timer is
- *                    logged, not counted as a trip (WOR-848)
- * 1.5.1  2026-10-21  Review of 1.5.0: an off by the auto-off timer is judged from the latest switch-on and the delay
- *                    in force then, within a window, so an off seconds after a re-sent on or long after the timer
- *                    was due counts as a trip; the auto-off delay, current limit and voltage limit outlive Configure
- *                    like the power limit, and a trip is judged against the current and voltage limits too; a
- *                    voltage limit within 5 % of the mains is held back, and one outside 100 to 300 V is clamped;
- *                    wifiOff waits for a staged Wi-Fi setup; the Wi-Fi state is read back after a refused or
- *                    unconfirmed wifiOff as well (WOR-851)
- * 1.5.2  2026-10-21  The overpower cutoff preference defaults to 1800 W, the plug's maximum and its own default, so a
- *                    new install shows the limit the plug runs at and sends it on the first save; an empty field
- *                    still keeps the plug's setting (WOR-862)
- * 1.5.3  2026-12-28  Reporting the plug has stopped sending is set up again (at most every 6 hours); a health ping is
- *                    asked three times before the plug counts as offline; the plug's power-on state is read once a day
- *                    and a warning says when it was changed outside Hubitat; powerOnState also follows a power-on state
- *                    that was written over RPC (WOR-1748)
- * 1.5.4  2026-12-29  A plug that answers nothing after Configure gets one warning with what to do about the pairing,
- *                    not one per reading about its units, and counts as offline after about 3 minutes; its setup runs
- *                    by itself once it answers. New command wifiOn: Wi-Fi back on with the network the plug has saved
- *                    (WOR-1749). Never released on its own: part of 1.6.0
- * 1.6.0  2026-12-29  Only a changed preference writes to the plug; Configure, Refresh, radio commands and recovery never
- *                    do, and powerLimitWatts has no default any more. A lower cutoff needs a fresh reading of the
- *                    current switch-on, in the plug's present units. Settings outcomes tell not sent, partly sent,
- *                    unconfirmed, refused, accepted and restart required apart. Only readings and answers count for
- *                    health, and only quiet readings get their reporting set up again. setWifi verifies the network
- *                    and the new address, and Wi-Fi commands never overlap. An off at the timer's due time under a
- *                    heavy load counts as a trip. New command sendSettings sends every entered plug setting. RPC
- *                    requests keep a pause between parts and after a lost acknowledgement. A Wi-Fi network the
- *                    plug is already on counts as verified only after it was seen to leave. Echoes of quickly
- *                    reversed switch commands stay digital. A limit or auto-off time with a fraction is not
- *                    sent. Runs single threaded (platform 2.2.9)
- * 1.7.0  2026-12-29  One command wifiOnOff, with on and off to choose from, replaces wifiOn and wifiOff: one tile on
- *                    the device page instead of two. A rule that ran either of them has to be changed to wifiOnOff
+ * Earlier releases: CHANGELOG.md.
+ *
+ * 1.7.1  2026-12-29  After an update from an old version no entered setting is sent before you change it or run
+ *                    sendSettings, whatever runs first. A cutoff needs a reading of its own quantity from after
+ *                    the last on command, confirmed or not. An unclear answer stays unconfirmed: a refused
+ *                    repeat, a reply without restart information, a late refusal. Trips are judged by the lower
+ *                    limit meanwhile. Settings saved while the plug is silent wait for it. Frames from another
+ *                    endpoint, empty ones and invalid readings no longer count. Wi-Fi results report a connection
+ *                    and its address, never which network it is or whether the password was right. The update
+ *                    withdraws a change still waiting from an older version if it loosens a protection: enter it
+ *                    again. setBluetooth switches RPC over Bluetooth, as firmware 2.0.0 and later has it
  */
 
 import groovy.json.JsonOutput
 import groovy.transform.Field
 import hubitat.zigbee.zcl.DataType
 
-static String driverVersion() { "1.7.0" }
+static String driverVersion() { "1.7.1" }
 
 metadata {
     definition(
@@ -146,7 +82,7 @@ metadata {
 
         command "identify", [[name: "seconds", type: "NUMBER", description: "How long the LED blinks (1 to 600, default 10)"]]
         command "setBluetooth", [[name: "state", type: "ENUM", constraints: ["on", "off"],
-                                  description: "Bluetooth on the plug; the Shelly app needs it for Wi-Fi setup and firmware updates"]]
+                                  description: "Shelly's RPC access over Bluetooth, which the Shelly app uses for Wi-Fi setup. It does not switch the Bluetooth radio off"]]
         command "setWifi", [[name: "network*", type: "STRING", description: "Wi-Fi network name (SSID)"],
                             [name: "password", type: "STRING", description: "Wi-Fi password, empty for an open network. Sent to the plug only; the driver does not log or store it"]]
         command "wifiOnOff", [[name: "state", type: "ENUM", constraints: ["on", "off"],
@@ -210,29 +146,25 @@ metadata {
 // One row per measured quantity: where the raw value lives, the plug's own multiplier and divisor
 // attributes in the same cluster, how a reading is shown, the default reporting threshold (in the
 // shown unit) and the raw ZCL type.
+// fallbackDiv is the FALLBACK unit (x1/fallbackDiv), used only for a quantity whose multiplier and divisor
+// the plug did not report. Measured on plug firmware 020000FF (2026-10-11): voltage 11960 = 119.6 V, current
+// in mA, power in W (117 V x 8.989 A = 1052 W against a raw 1028), frequency 6005 = 60.05 Hz, energy in mWh.
 @Field static final Map QUANTITIES = [
-    voltage  : [cluster: 0x0B04, attr: 0x0505, multAttr: 0x0600, divAttr: 0x0601, event: "voltage",     unit: "V",   decimals: 1, change: 1.0,  type: "uint16"],
-    current  : [cluster: 0x0B04, attr: 0x0508, multAttr: 0x0602, divAttr: 0x0603, event: "amperage",    unit: "A",   decimals: 3, change: 0.05, type: "uint16"],
-    power    : [cluster: 0x0B04, attr: 0x050B, multAttr: 0x0604, divAttr: 0x0605, event: "power",       unit: "W",   decimals: 1, change: 5,    type: "int16"],
-    frequency: [cluster: 0x0B04, attr: 0x0300, multAttr: 0x0400, divAttr: 0x0401, event: "acFrequency", unit: "Hz",  decimals: 2, change: 0.1,  type: "uint16"],
-    energy   : [cluster: 0x0702, attr: 0x0000, multAttr: 0x0301, divAttr: 0x0302, event: "energy",      unit: "kWh", decimals: 3, change: 0.01, type: "uint48"],
-]
-
-// Units measured on plug firmware 020000FF (2026-10-11): voltage 11960 = 119.6 V, current in mA, power
-// in W (117 V x 8.989 A = 1052 W against a raw 1028), frequency 6005 = 60.05 Hz, energy in mWh.
-// Used only for a quantity whose multiplier and divisor the plug did not report.
-@Field static final Map FALLBACK = [
-    voltage  : [mult: 1, div: 100],
-    current  : [mult: 1, div: 1000],
-    power    : [mult: 1, div: 1],
-    frequency: [mult: 1, div: 100],
-    energy   : [mult: 1, div: 1000000],
+    voltage  : [cluster: 0x0B04, attr: 0x0505, multAttr: 0x0600, divAttr: 0x0601, event: "voltage",     unit: "V",   decimals: 1, change: 1.0,  type: "uint16", fallbackDiv: 100],
+    current  : [cluster: 0x0B04, attr: 0x0508, multAttr: 0x0602, divAttr: 0x0603, event: "amperage",    unit: "A",   decimals: 3, change: 0.05, type: "uint16", fallbackDiv: 1000],
+    power    : [cluster: 0x0B04, attr: 0x050B, multAttr: 0x0604, divAttr: 0x0605, event: "power",       unit: "W",   decimals: 1, change: 5,    type: "int16",  fallbackDiv: 1],
+    frequency: [cluster: 0x0B04, attr: 0x0300, multAttr: 0x0400, divAttr: 0x0401, event: "acFrequency", unit: "Hz",  decimals: 2, change: 0.1,  type: "uint16", fallbackDiv: 100],
+    energy   : [cluster: 0x0702, attr: 0x0000, multAttr: 0x0301, divAttr: 0x0302, event: "energy",      unit: "kWh", decimals: 3, change: 0.01, type: "uint48", fallbackDiv: 1000000],
 ]
 
 @Field static final Integer REPORT_MIN_SECONDS = 10
 @Field static final Integer MFG_SHELLY = 0x1490
 @Field static final List OPTIONAL_CLUSTERS = ["FC21"]
 @Field static final Map POWER_ON_STATES = ["00": "off", "01": "on", "02": "toggle", "FF": "previous"]
+@Field static final Map ZCL_STATUS = ["00": "success", "86": "unsupported attribute", "C3": "unsupported cluster",
+                                      "84": "unsupported manufacturer-specific command", "8C": "unreportable attribute",
+                                      "8D": "invalid data type", "87": "invalid value", "88": "read-only attribute",
+                                      "81": "unsupported command", "82": "unsupported general command"]
 @Field static final Map LIGHT_LEVELS = [0: "dark", 1: "twilight", 2: "bright"]
 // Attributes only some firmware answers: "cluster/attr" -> the state flag that remembers the answer.
 @Field static final Map OPTIONAL_ATTRIBUTES = ["0006/4003": "startUpOnOff", "0B04/0510": "powerFactorSupported", "FC21/0000": "lightLevelSupported"]
@@ -245,6 +177,14 @@ metadata {
 @Field static final BigDecimal TRIP_PEAK_DECAY = 0.5
 @Field static final Long TRIP_DROP_GRACE_MS = 15000L
 @Field static final Integer WATTS_HISTORY = 6                                   // recent power readings kept for that
+@Field static final Integer DEFAULT_REPORT_MAX = 600   // seconds between periodic reports unless the preference says otherwise
+// The readings a protection limit is judged against, in the plug's own units: the state keys of the latest value,
+// its time and, where a trip load is judged, the recent values, newest first.
+@Field static final Map READING_KEYS = [
+    power  : [value: "lastWatts", ms: "lastWattsMs", history: "watts"],
+    current: [value: "lastAmps",  ms: "lastAmpsMs",  history: "amps"],
+    voltage: [value: "lastVolts", ms: "lastVoltsMs"],
+]
 @Field static final Integer PLUG_MAX_WATTS = 1800
 @Field static final Integer PLUG_MAX_AMPS = 15
 @Field static final Integer VOLTAGE_LIMIT_MIN = 100                              // the plug's voltage limit range
@@ -288,8 +228,9 @@ metadata {
 
 // Shelly's Wi-Fi setup over Zigbee: cluster FC02 on endpoint 0xEF, profile 0xC001 (Shelly's Zigbee docs,
 // Zigbee2MQTT's shellyWiFiSetup). Writes stage the station settings, Action 1 applies them and Action 0
-// resets the staged values to what the plug runs; Status and IP are character strings. Firmware updates
-// come over Wi-Fi only: Zigbee2MQTT offers no Zigbee OTA for this plug.
+// reloads the plug's current configuration into the attributes; Status and IP are character strings. The password
+// (0x0006) is write-only: nothing can read back whether one is saved or right. Firmware updates come over Wi-Fi
+// only: Zigbee2MQTT offers no Zigbee OTA for this plug.
 @Field static final Integer WIFI_TIMEOUT_SECONDS = 30
 @Field static final Integer WIFI_READS = 4
 // A setup or on/off still unverified after this long is given up: a later answer says nothing about it.
@@ -305,18 +246,19 @@ metadata {
 @Field static final java.util.concurrent.ConcurrentHashMap<String, Map> WIFI_FRAMES = new java.util.concurrent.ConcurrentHashMap<String, Map>()
 @Field static final Map RPC_INITIAL_STATE = ["off": "off", "on": "on", "previous": "restore_last"]   // "keep" is absent: never sent
 @Field static final List<String> SWITCH_CONFIG_KEYS = ["initial_state", "power_limit", "auto_off", "current_limit", "voltage_limit"]   // one write each, in this order
-// Settings the plug keeps running whatever the driver forgets: besides plugSettings they stay under their own state
-// keys, so trips and the auto-off timer are still judged against them.
-@Field static final Map CUTOFF_KEYS = [power_limit: "cutoffWatts", auto_off: "autoOffSeconds", current_limit: "cutoffAmps", voltage_limit: "cutoffVolts"]
+// Where 1.4.4 to 1.7.0 kept a second copy of what the plug confirmed; migrateState moves it into plugSettings.
+@Field static final Map CONFIRMED_COPIES = [power_limit: "cutoffWatts", auto_off: "autoOffSeconds", current_limit: "cutoffAmps", voltage_limit: "cutoffVolts"]
+@Field static final List<String> LIMIT_KEYS = ["power_limit", "current_limit", "voltage_limit"]   // protections, each checked before it is sent
 @Field static final Map START_UP_ON_OFF = ["off": 0x00, "on": 0x01, "previous": 0xFF]
 
 // What the "Shelly 1PM Gen 4 Zigbee Driver" leaves on a device that is moved to this driver.
 @Field static final List LEGACY_SETTINGS = ["powerCalibration", "voltageCalibration", "currentCalibration", "acFrequencyCalibration", "reportingInterval"]
 @Field static final List LEGACY_ATTRIBUTES = ["producedEnergy", "rpcStatus", "rpcResponse", "inputMode"]
 // state.schema: 2 = only a changed preference authorizes a write (state.prefSeen, state.wanted); 3 = report times
-// per attribute, OBSOLETE_STATE removed. Any of STATE_TRACES without a schema means an earlier version of this driver
+// per attribute, OBSOLETE_STATE removed; 4 = pending changes that loosen a protection withdrawn, because the first Save
+// after an update to 1.6.0 or 1.7.0 could authorize an old, never confirmed preference. Any of STATE_TRACES without a schema means an earlier version of this driver
 // has run on the device.
-@Field static final int STATE_SCHEMA = 3
+@Field static final int STATE_SCHEMA = 4
 @Field static final List OBSOLETE_STATE = ["lastReportMs", "reportingAgainMs", "prevWatts"]
 @Field static final List STATE_TRACES = ["firmware", "scale", "plugSettings", "settingsSkip", "cutoffWatts", "lastRxMs", "lastReportMs",
                                          "lastWattsMs", "lastWatts", "rpcId", "onAtMs", "tripCount"]
@@ -327,6 +269,7 @@ metadata {
 void installed() {
     log.info "${device.displayName}: installed (driver ${driverVersion()})"
     migrateState(true)                                                      // a new device has no stored preferences
+    state.remove("lastRxMs")                                                // nothing heard yet: settings wait for an answer
     sendEvent(name: "healthStatus", value: "unknown")
     scheduleHousekeeping()
 }
@@ -335,13 +278,8 @@ void updated() {
     log.info "${device.displayName}: preferences saved (driver ${driverVersion()})"
     migrateState(true)
     migrateFromOtherDrivers()
-    keepConfirmedCutoff()
-    dropStalePending()                                          // before the changes below lift their skip
-    List changed = authorizeChangedPreferences()
-    // What failed or was held back stays so until its own preference changes or sendSettings runs.
-    List skip = ((state.settingsSkip ?: []) as List) - changed
-    if (skip) state.settingsSkip = skip
-    else state.remove("settingsSkip")
+    dropStalePending()                                          // before the changes below authorize them again
+    authorizeChangedPreferences()      // what failed or was held back stays so until its own preference changes
     scheduleHousekeeping()
     runIn(2, "applyReporting")
     scheduleSettings(30)                                        // after the reporting setup's radio traffic
@@ -354,7 +292,6 @@ List<String> configure() {
     migrateFromOtherDrivers()
     state.remove("fallbackWarned")
     state.awaitingAnswer = true                       // until the plug answers anything (noteAnswer)
-    keepConfirmedCutoff()
     // What the plug confirmed stays: Configure never authorizes or repeats a settings write.
     ["startUpOnOff", "startUpWritable", "powerFactorSupported", "lightLevelSupported", "wifiSupported"].each { state.remove(it) }
     try {
@@ -409,6 +346,7 @@ List<String> on() {
     migrateState()
     logDebug "on()"
     expectSwitch("on")
+    state.onRequestMs = now()                                                   // readingBlocker: older readings no longer count
     markTimerStart()                                                            // the plug restarts its auto-off timer on every on
     return zigbee.on()
 }
@@ -488,7 +426,8 @@ void healthConfirm() {
     Long last = state.lastRxMs as Long
     boolean answered = asked != null && last != null && last >= asked
     int pings = (state.healthPings ?: PING_TRIES) as int
-    if (asked != null && !answered && pings < PING_TRIES && device.currentValue("healthStatus") != "offline") {
+    boolean offline = device.currentValue("healthStatus") == "offline"
+    if (asked != null && !answered && !offline && pings < PING_TRIES) {
         state.healthPings = pings + 1
         sendZigbee(ping())
         runIn(PING_GRACE_SECONDS, "healthConfirm")
@@ -497,12 +436,10 @@ void healthConfirm() {
     state.remove("healthPingMs")
     state.remove("healthPings")
     if (answered) plugAnswers()
-    if (asked == null || answered) return
-    if (device.currentValue("healthStatus") != "offline") {
-        String since = last == null ? "since the driver started" : "for ${Math.round((now() - last) / 60000.0)} minutes"
-        sendEvent(name: "healthStatus", value: "offline", descriptionText: "${device.displayName} is offline (no message ${since}, no answer to a ping)")
-        logWarn "offline, no message ${since} and no answer to a ping"
-    }
+    if (asked == null || answered || offline) return
+    String since = last == null ? "since the driver started" : "for ${Math.round((now() - last) / 60000.0)} minutes"
+    sendEvent(name: "healthStatus", value: "offline", descriptionText: "${device.displayName} is offline (no message ${since}, no answer to a ping)")
+    logWarn "offline, no message ${since} and no answer to a ping"
 }
 
 /** From the health check, when the plug is heard: put right what it has lost. Never switches the relay. */
@@ -521,14 +458,14 @@ private void noteLostSettingsJob() {
     state.remove("settingsDueMs")
     List lost = pendingPlugSettings().keySet() as List
     if (!lost) return
-    state.settingsSkip = (((state.settingsSkip ?: []) as List) + lost).unique()
+    stopWanting(lost)
     logWarn "a saved change was not sent (the hub lost the job): run sendSettings"
 }
 
 /**
  * The plug answers but an attribute it was set up to report has been quiet for as long as the health check allows:
  * set up what is quiet again, all of it when all is. Both test plugs stopped reporting in late 2026 while they still
- * answered every ping. Each attribute at most once in REPORTING_AGAIN_MS. True when something was set up again.
+ * answered every ping. Each attribute at most once in REPORTING_AGAIN_MS.
  */
 private void restoreReporting() {
     Long since = state.reportingSinceMs as Long
@@ -565,28 +502,28 @@ private void restoreReporting() {
 private Map reportingPlan() {
     Integer maxSec = reportMaxSecondsSetting()
     Map plan = [:]
-    plan["0006/0000"] = [send: { zigbee.configureReporting(0x0006, 0x0000, DataType.BOOLEAN, 0, maxSec, 1) },
-                         read: { zigbee.readAttribute(0x0006, 0x0000) }]
+    plan["0006/0000"] = reportedAttribute(0x0006, 0x0000, DataType.BOOLEAN, 0, maxSec, 1)
     QUANTITIES.each { String q, Map d ->
         BigDecimal change = q == "power" ? powerChangeSetting() : (d.change as BigDecimal)
         Integer raw = rawChange(change, scaleOf(q), d.type as String)
-        plan[String.format("%04X/%04X", d.cluster as Integer, d.attr as Integer)] = [
-            quantity: q, raw: raw, shown: "${d.event} ${change} ${d.unit}".toString(),
-            send: { zigbee.configureReporting(d.cluster as Integer, d.attr as Integer, dataTypeOf(d.type as String), REPORT_MIN_SECONDS, maxSec, raw) },
-            read: { zigbee.readAttribute(d.cluster as Integer, d.attr as Integer) }]
+        plan[String.format("%04X/%04X", d.cluster as Integer, d.attr as Integer)] =
+            reportedAttribute(d.cluster as Integer, d.attr as Integer, dataTypeOf(d.type as String), REPORT_MIN_SECONDS, maxSec, raw) +
+            [quantity: q, raw: raw, shown: "${d.event} ${change} ${d.unit}".toString()]
     }
-    if (state.powerFactorSupported == true) {
-        plan["0B04/0510"] = [shown: "powerFactor 0.05",
-                             send: { zigbee.configureReporting(0x0B04, 0x0510, DataType.INT8, REPORT_MIN_SECONDS, maxSec, 5) },   // 0.05
-                             read: { zigbee.readAttribute(0x0B04, 0x0510) }]
+    if (state.powerFactorSupported == true) {                                   // raw change 5 = 0.05
+        plan["0B04/0510"] = reportedAttribute(0x0B04, 0x0510, DataType.INT8, REPORT_MIN_SECONDS, maxSec, 5) + [shown: "powerFactor 0.05"]
     }
     if (state.lightLevelSupported == true) {
         // Zigbee2MQTT's interval for this Shelly cluster: at most once a minute, at least every 15 minutes.
-        plan["FC21/0000"] = [shown: "lightLevel",
-                             send: { zigbee.configureReporting(0xFC21, 0x0000, DataType.UINT8, 60, 900, 1, [mfgCode: MFG_SHELLY]) },
-                             read: { zigbee.readAttribute(0xFC21, 0x0000, [mfgCode: MFG_SHELLY]) }]
+        plan["FC21/0000"] = reportedAttribute(0xFC21, 0x0000, DataType.UINT8, 60, 900, 1, [mfgCode: MFG_SHELLY]) + [shown: "lightLevel"]
     }
     return plan
+}
+
+/** One attribute of the plan. Closures, so that nothing is built before it is sent. */
+private Map reportedAttribute(int cluster, int attr, int type, int min, int max, int change, Map options = [:]) {
+    return [send: { zigbee.configureReporting(cluster, attr, type, min, max, change, options) },
+            read: { zigbee.readAttribute(cluster, attr, options) }]
 }
 
 /**
@@ -612,13 +549,13 @@ private String verifiedAgo() {
 private void comparePowerOnState(String actual) {
     boolean queued = pendingPlugSettings().initial_state != null
     state.powerOnStateVerifiedMs = now()
-    state.unsure = ((state.unsure ?: []) as List) - ["initial_state"]
+    state.unsure = ((state.unsure ?: [:]) as Map).findAll { it.key != "initial_state" }
     Map done = (state.plugSettings ?: [:]) as Map
     String set = done.initial_state as String
     if (set == null || set == actual) return
     state.plugSettings = done.findAll { it.key != "initial_state" }
     if (queued) return                                          // about to be sent
-    state.settingsSkip = (((state.settingsSkip ?: []) as List) + ["initial_state"]).unique()
+    stopWanting(["initial_state"])
     logWarn "the plug's power-on state is ${actual}, not ${set} as this driver set it: it was changed outside Hubitat. Run sendSettings to put it back"
 }
 
@@ -695,16 +632,9 @@ void applyPlugSettings() {
         if (device.currentValue("healthStatus") != "offline") startPings()
         return
     }
-    if (todo.power_limit != null) {
-        String blocker = powerLimitBlocker(todo.power_limit as Integer)
-        if (blocker) {
-            settingsOutcome("power_limit", todo.power_limit, "not sent", blocker)
-            return
-        }
-    }
-    for (String key in ["current_limit", "voltage_limit"]) {
+    for (String key in LIMIT_KEYS) {
         if (todo[key] == null) continue
-        String blocker = key == "current_limit" ? currentLimitBlocker(todo[key] as Integer) : voltageLimitBlocker(todo[key] as Integer)
+        String blocker = limitBlocker(key, todo[key])
         if (blocker) {
             settingsOutcome(key, todo[key], "not sent", blocker)
             return
@@ -739,8 +669,7 @@ void sendSettings() {
     }
     state.wanted = all
     state.prefSeen = all
-    state.unsure = (((state.unsure ?: []) as List) + (all.keySet() as List)).unique()
-    state.remove("settingsSkip")
+    all.keySet().each { noteUnsure(it as String) }          // sent even where the plug confirmed the same value
     logInfo "sending the entered plug settings: ${all.collect { k, v -> settingLabel(k as String, v) }.join(', ')}; the relay is not switched"
     applyPlugSettings()
 }
@@ -756,7 +685,7 @@ private void scheduleSettings(int seconds) {
 private boolean plugResponds() {
     if (state.awaitingAnswer == true || device.currentValue("healthStatus") == "offline") return false
     Long last = state.lastRxMs as Long
-    return last == null || now() - last <= healthTimeoutSeconds() * 1000L   // never heard: nothing says it is silent
+    return last != null && now() - last <= healthTimeoutSeconds() * 1000L   // never heard: it has to answer first
 }
 
 /** The Switch.SetConfig fields for one plug setting; the auto-off timer is two of them. */
@@ -767,28 +696,24 @@ private Map switchConfig(String key, value) {
 }
 
 /**
- * "on" or "off" (any case); anything else is refused and nothing is sent. Sets Bluetooth through Shelly's RPC
- * (BLE.SetConfig), which travels over Zigbee and opens no pairing window; "on" also enables RPC over
- * Bluetooth, which the Shelly app uses to reach a plug in Zigbee mode (Wi-Fi setup, firmware updates).
- * The relay is not touched.
+ * "on" or "off" (any case); anything else is refused and nothing is sent. Allows or refuses Shelly's RPC over
+ * Bluetooth (BLE.SetConfig, rpc.enable), which the Shelly app can use to reach the plug. It says nothing about the
+ * Bluetooth radio itself: firmware 2.0.0 took the switch for that away. The request travels over Zigbee, opens no
+ * pairing window and does not touch the relay.
  */
 void setBluetooth(String onOff) {
-    migrateState()
-    String v = onOff?.toString()?.trim()?.toLowerCase()
-    if (v != "on" && v != "off") {
-        logWarn "setBluetooth ${onOff}: use on or off; nothing is sent"
-        sendEvent(name: "lastSettingsWrite", value: "Bluetooth: not sent (use on or off)")
-        return
-    }
-    dropStalePending()
-    if (state.rpcPending != null || state.startUpPending != null) {
-        settingsOutcome("bluetooth", v, "not sent", busyReason(), false)
-        return
-    }
-    logInfo "turning Bluetooth ${v}"
-    // rpc.enable is the field current firmware honours (the top-level enable went with 2.0.0); both are sent either way.
-    Map config = v == "on" ? [enable: true, rpc: [enable: true]] : [enable: false, rpc: [enable: false]]
+    String v = radioValue("setBluetooth", "bluetooth", "RPC over Bluetooth", onOff)
+    if (v == null) return
+    logInfo "turning RPC over Bluetooth ${v}"
+    Map config = [rpc: [enable: v == "on"]]
+    if (firmwareBefore2()) config = [enable: v == "on"] + config                // there RPC also needs Bluetooth itself on
     sendRpc("BLE.SetConfig", [config: config], "bluetooth", v)
+}
+
+/** True only when the plug's own build string is a version below 2.0.0; a hex or missing build counts as current. */
+private boolean firmwareBefore2() {
+    def m = (device.getDataValue("softwareBuild") ?: "") =~ /^(\d{1,3})\.\d+\.\d+/
+    return m.find() && (m.group(1) as int) < 2
 }
 
 /**
@@ -798,52 +723,64 @@ void setBluetooth(String onOff) {
  * touched.
  */
 void wifiOnOff(String onOff) {
-    migrateState()
-    String value = onOff?.toString()?.trim()?.toLowerCase()
-    if (value != "on" && value != "off") {
-        logWarn "wifiOnOff ${onOff}: use on or off; nothing is sent"
-        sendEvent(name: "lastSettingsWrite", value: "Wi-Fi: not sent (use on or off)")
-        return
-    }
-    dropStalePending()
-    if (state.rpcPending != null || state.startUpPending != null) {
-        settingsOutcome("wifi", value, "not sent", busyReason(), false)
-        return
-    }
+    String value = radioValue("wifiOnOff", "wifi", "Wi-Fi", onOff)
+    if (value == null) return
     if (state.wifiPending != null) {                                           // staged for a quiet channel, or being sent
         settingsOutcome("wifi", value, "not sent", "a Wi-Fi setup is still being sent; try again in a minute", false)
         return
     }
+    supersedeVerification()
     logInfo "turning Wi-Fi ${value}"
-    endVerification()
     sendRpc("WiFi.SetConfig", [config: [sta: [enable: value == "on"]]], "wifi", value)
 }
 
-private String busyReason() {
-    if ((state.rpcPending as Map)?.key == "config") return "a check of the plug's settings is in progress; try again in a minute"
-    return "another write is in progress; try again in a minute"
+/**
+ * How setBluetooth and wifiOnOff begin: "on" or "off", or null after saying why nothing is sent (another argument,
+ * or another write is still out).
+ */
+private String radioValue(String command, String key, String label, String onOff) {
+    migrateState()
+    String value = onOff?.toString()?.trim()?.toLowerCase()
+    if (value != "on" && value != "off") {
+        logWarn "${command} ${onOff}: use on or off; nothing is sent"
+        sendEvent(name: "lastSettingsWrite", value: "${label}: not sent (use on or off)")
+        return null
+    }
+    dropStalePending()
+    if (state.rpcPending != null || state.startUpPending != null) {
+        String busy = (state.rpcPending as Map)?.key == "config" ? "a check of the plug's settings" : "another write"
+        settingsOutcome(key, value, "not sent", "${busy} is in progress; try again in a minute", false)
+        return null
+    }
+    return value
 }
 
-/** Why a cutoff must not go out right now, or null: the plug draws near or above it, or its draw is unknown or old. */
-private String powerLimitBlocker(Integer limit) {
-    if (limit >= PLUG_MAX_WATTS) return null                                   // the maximum cannot undercut a load
-    String unusable = readingBlocker("power", state.lastWattsMs as Long, "power draw")
+/**
+ * Why a protection limit must not go out right now, or null (always for a setting that is no limit). The one check
+ * before the first write of a request, before each later chunk and before a retry.
+ */
+private String limitBlocker(String key, value) {
+    if (key == "power_limit") return loadBlocker("power", value as Integer, PLUG_MAX_WATTS, state.lastWatts, state.lastWattsMs as Long, "power draw")
+    if (key == "current_limit") return loadBlocker("current", value as Integer, PLUG_MAX_AMPS, state.lastAmps, state.lastAmpsMs as Long, "current")
+    if (key == "voltage_limit") return voltageLimitBlocker(value as Integer)
+    return null
+}
+
+/** A power or current limit: the plug draws near or above it, or its draw is unknown or old. */
+private String loadBlocker(String q, Integer limit, int max, last, Long lastMs, String what) {
+    if (limit >= max) return null                                              // the maximum cannot undercut a load
+    String unusable = readingBlocker(q, lastMs, what)
     if (unusable) return unusable
-    BigDecimal drawing = toDecimal(state.lastWatts)                            // the plug's own watts, not the adjusted display
-    if (drawing.abs() >= limit * TRIP_LOAD_SHARE) return "the plug is drawing ${drawing} W and would switch itself off"
+    BigDecimal drawing = toDecimal(last)                                       // the plug's own reading, not the adjusted display
+    if (drawing.abs() >= limit * TRIP_LOAD_SHARE) return "the plug is drawing ${drawing} ${QUANTITIES[q].unit} and would switch itself off"
     return null
 }
 
 /**
  * The value the plug confirmed for a setting it keeps running (a cutoff, the auto-off delay), or null; a preference
- * it refused or has not received yet does not count. These are also kept under their own state keys, which outlive
- * plugSettings: the plug still runs them (CUTOFF_KEYS).
+ * it refused or has not received yet does not count.
  */
-private def confirmedSetting(String key) {
-    def accepted = ((state.plugSettings ?: [:]) as Map)[key]
-    String kept = CUTOFF_KEYS[key] as String
-    return accepted != null ? accepted : (kept ? state[kept] : null)
-}
+private def confirmedSetting(String key) { return ((state.plugSettings ?: [:]) as Map)[key] }
 
 /** The lowest power cutoff the plug can be running: confirmed (or its maximum), or a lower one it may have. */
 private BigDecimal acceptedPowerLimit() { return lowestLimit("power_limit", PLUG_MAX_WATTS) }
@@ -861,11 +798,10 @@ private BigDecimal confirmedLimit(String key, BigDecimal otherwise) {
 
 /** A limit that was sent without a clear answer may be the one in force: trips are judged against it when it is lower. */
 private BigDecimal lowestLimit(String key, BigDecimal otherwise) {
-    BigDecimal confirmed = confirmedLimit(key, otherwise)
-    def tried = ((state.tried ?: [:]) as Map)[key]
-    if (tried == null) return confirmed
-    BigDecimal t = toDecimal(tried)
-    return confirmed == null || t < confirmed ? t : confirmed
+    List plausible = [confirmedLimit(key, otherwise), ((state.unsure ?: [:]) as Map)[key]]
+    Map pending = state.rpcPending as Map
+    if (pending?.key == key && pending.delivered) plausible << pending.value    // sent whole, not answered yet: the plug may run it
+    return plausible.findAll { it != null }.collect { toDecimal(it) }.min() as BigDecimal
 }
 
 private String limitNote(String key, BigDecimal limit, BigDecimal otherwise) {
@@ -873,12 +809,16 @@ private String limitNote(String key, BigDecimal limit, BigDecimal otherwise) {
     return confirmed == null || limit < confirmed ? ", not confirmed" : ""
 }
 
-/** Remembers the lowest limit the plug may have taken without saying so. */
-private void noteTried(String key, value) {
-    if (!(key in ["power_limit", "current_limit", "voltage_limit"])) return
-    Map tried = (state.tried ?: [:]) as Map
-    def old = tried[key]
-    state.tried = tried + [(key): old != null && toDecimal(old) < toDecimal(value) ? old : value]
+/**
+ * The plug may hold another value than the last one it confirmed. state.unsure names such settings; for a limit it
+ * keeps the lowest value the plug may have taken without saying so (null: none was sent without an answer).
+ */
+private void noteUnsure(String key, value = null) {
+    Map unsure = (state.unsure ?: [:]) as Map
+    def old = unsure[key]
+    def lowest = key in LIMIT_KEYS ? value : null
+    if (old != null && (lowest == null || toDecimal(old) < toDecimal(lowest))) lowest = old
+    state.unsure = unsure + [(key): lowest]
 }
 
 /**
@@ -889,26 +829,18 @@ private void noteTried(String key, value) {
 private String readingBlocker(String q, Long lastMs, String what) {
     if (lastMs == null) return "the plug has not reported its ${what} yet; refresh, then run sendSettings"
     long age = now() - lastMs
-    if (age > powerReadingFreshMs()) return "the plug's last ${QUANTITIES[q].event} reading is ${Math.round(age / 60000.0)} min old; refresh, then run sendSettings"
+    if (age > readingFreshMs(q)) return "the plug's last ${QUANTITIES[q].event} reading is ${Math.round(age / 60000.0)} min old; refresh, then run sendSettings"
     if (scaleOf(q).source != "plug") return "the plug has not reported its ${QUANTITIES[q].event} unit yet; refresh, then run sendSettings"
     boolean on = device.currentValue("switch") == "on"
     Map commanded = state.pendingSwitch as Map
-    if (commanded?.value == "on") {
-        if (!on) return "the plug was told to switch on and has not reported it yet; refresh, then run sendSettings"
-        if (lastMs < (commanded.at as Long)) return "no ${QUANTITIES[q].event} reading since the plug was told to switch on; refresh, then run sendSettings"
-    }
+    boolean toldOn = commanded?.value == "on"
+    if (toldOn && !on) return "the plug was told to switch on and has not reported it yet; refresh, then run sendSettings"
+    // Kept apart from pendingSwitch, which the plug's echo ends: an "on" the hub already showed changes nothing here,
+    // but the reading from before the command may be 0 W while the load is coming up.
+    Long requestedAt = (state.onRequestMs ?: (toldOn ? commanded.at : null)) as Long    // 1.7.0 kept only the latter
+    if (requestedAt != null && lastMs < requestedAt) return "no ${QUANTITIES[q].event} reading since the plug was told to switch on; refresh, then run sendSettings"
     Long onAt = state.onAtMs as Long
     if (on && onAt != null && lastMs < onAt) return "no ${QUANTITIES[q].event} reading since the plug was switched on; refresh, then run sendSettings"
-    return null
-}
-
-/** Why a current limit must not go out right now, or null: the plug draws near or above it, or its draw is unknown or old. */
-private String currentLimitBlocker(Integer limit) {
-    if (limit >= PLUG_MAX_AMPS) return null                                    // the maximum cannot undercut a load
-    String unusable = readingBlocker("current", state.lastAmpsMs as Long, "current")
-    if (unusable) return unusable
-    BigDecimal drawing = toDecimal(state.lastAmps)                             // the plug's own amps, not the adjusted display
-    if (drawing.abs() >= limit * TRIP_LOAD_SHARE) return "the plug is drawing ${drawing} A and would switch itself off"
     return null
 }
 
@@ -926,20 +858,21 @@ private String retryBlocker(Map pending) {
     String key = pending.key as String
     if (key == "bluetooth" || key == "wifi" || key == "config") return null
     if (pendingPlugSettings()[key] != pending.value) return "the preference changed in the meantime"
-    if (key == "power_limit") return powerLimitBlocker(pending.value as Integer)
-    if (key == "current_limit") return currentLimitBlocker(pending.value as Integer)
-    if (key == "voltage_limit") return voltageLimitBlocker(pending.value as Integer)
-    return null
+    return limitBlocker(key, pending.value)
 }
 
-/** Changed preferences the plug has not confirmed yet, minus those already refused this round. */
+/** What may be sent now: authorized (state.wanted), still shown by its preference, and not confirmed by the plug. */
 private Map pendingPlugSettings() {
     Map wanted = (state.wanted ?: [:]) as Map
     Map done = (state.plugSettings ?: [:]) as Map
-    List skip = (state.settingsSkip ?: []) as List
     Map current = preferenceValues(false)                        // never a value the preference no longer shows
-    List unsure = (state.unsure ?: []) as List
-    return wanted.findAll { k, v -> current[k] == v && (done[k] != v || unsure.contains(k)) && !skip.contains(k) }
+    Map unsure = (state.unsure ?: [:]) as Map
+    return wanted.findAll { k, v -> current[k] == v && (done[k] != v || unsure.containsKey(k)) }
+}
+
+/** Takes settings off state.wanted: not sent again until their preference changes or sendSettings runs. */
+private void stopWanting(Collection keys) {
+    state.wanted = ((state.wanted ?: [:]) as Map).findAll { k, v -> !keys.contains(k) }
 }
 
 /** What the preferences ask of the plug; an empty one is left out, and so is a malformed or out-of-range one. */
@@ -971,21 +904,21 @@ private void numberPreference(Map values, String key, String name, int min, int 
     values[key] = number.intValue()
 }
 
-/** Authorizes a write for each preference that differs from the last one seen and returns their keys; called by updated() only. */
-private List authorizeChangedPreferences() {
+/** Authorizes a write for each preference that differs from the last one seen; called by updated() only. */
+private void authorizeChangedPreferences() {
     Map seen = (state.prefSeen ?: [:]) as Map
     Map current = preferenceValues(true)
     Map wanted = ((state.wanted ?: [:]) as Map).findAll { k, v -> current.containsKey(k) }
-    List changed = current.findAll { k, v -> seen[k] != v }.keySet() as List
-    changed.each { wanted[it] = current[it] }
+    wanted.putAll(current.findAll { k, v -> seen[k] != v })
     state.wanted = wanted
     state.prefSeen = current
-    return changed
 }
 
 /**
  * Once per device, from whichever entry point runs first: what an earlier version stored becomes the baseline and
- * nothing is sent for it. On a Save (saving) a value that differs from one the plug confirmed counts as changed.
+ * nothing is sent for it, also when that entry point is a Save: a preference stored long ago cannot be told from one
+ * entered just now (1.7.0 sent an old 1800 W over a confirmed 500 W on a Save that only switched logging on). What
+ * differs from the plug's confirmed value is named once and needs another change, or sendSettings.
  */
 private void migrateState(boolean saving = false) {
     if (state.schema == STATE_SCHEMA) return
@@ -993,24 +926,78 @@ private void migrateState(boolean saving = false) {
     boolean ranBefore = STATE_TRACES.any { state.get(it) != null }
     state.schema = STATE_SCHEMA
     OBSOLETE_STATE.each { state.remove(it) }
-    if (baselined) return
-    if (!ranBefore) {
+    mergeConfirmedCopies()
+    mergeTriedLimits()
+    if (!baselined && !ranBefore) {
         // A new device, or a swap from another driver, which can leave stored preferences: outside a save they count
         // as seen, so only a later change is sent. On a first Save whatever was entered is a change.
         if (!saving) state.prefSeen = preferenceValues(false)
         return
     }
-    keepConfirmedCutoff()
+    if (baselined) withdrawLoosened()
+    else baselinePreferences()
+    stopWanting((state.settingsSkip ?: []) as List)        // 1.7.0 and older listed what had failed apart from wanted
+    state.remove("settingsSkip")
+}
+
+// The first preference baseline of a device an earlier version has run on: only what the plug confirmed counts.
+private void baselinePreferences() {
+    markDeliveredParts()
     Map current = preferenceValues(false)
-    Map confirmed = [:]
-    current.each { k, v ->
-        def c = confirmedSetting(k as String)
-        if (c != null) confirmed[k] = c
+    Map differing = current.findAll { k, v -> confirmedSetting(k as String) != v }
+    state.wanted = current.findAll { k, v -> !differing.containsKey(k) }
+    state.prefSeen = current
+    if (differing) logWarn "upgrade: preferences the plug has not confirmed are kept as they are and not sent: ${differing.collect { k, v -> settingLabel(k as String, v) }.join(', ')}. Change one and save again, or run sendSettings to send them all"
+}
+
+// 1.6.0 and 1.7.0 listed the unsure settings, and kept the lowest limits tried in state.tried.
+private void mergeTriedLimits() {
+    Map unsure = [:]
+    ((state.unsure ?: []) as List).each { unsure[it] = null }
+    unsure.putAll((state.tried ?: [:]) as Map)
+    state.remove("tried")
+    state.remove("unsure")
+    if (unsure) state.unsure = unsure
+}
+
+// Every accepted write reached the copy, and a Configure before 1.6.0 cleared only plugSettings: the copy is the newer.
+private void mergeConfirmedCopies() {
+    Map confirmed = new LinkedHashMap((state.plugSettings ?: [:]) as Map)
+    CONFIRMED_COPIES.each { String key, String copy ->
+        if (state[copy] != null) confirmed[key] = state[copy]
+        state.remove(copy)
     }
-    state.wanted = current.findAll { k, v -> confirmed[k] == v }
-    state.prefSeen = current.findAll { k, v -> !saving || !confirmed.containsKey(k) || confirmed[k] == v }
-    List kept = current.findAll { k, v -> confirmed[k] != v && state.prefSeen.containsKey(k) }.collect { k, v -> settingLabel(k as String, v) }
-    if (kept) logWarn "upgrade: preferences the plug has not confirmed are kept as they are and not sent: ${kept.join(', ')}. Change one and save to send it"
+    if (confirmed) state.plugSettings = confirmed
+}
+
+// 1.6.0 and 1.7.0 could take an old preference for a new change (an 1800 W preference over a confirmed 500 W limit). The
+// saved state does not tell such a mistake from a real edit, so a waiting change that loosens a protection has to be
+// repeated. Changes that tighten one, the LED, and settings without a confirmed value stay authorized.
+private void withdrawLoosened() {
+    Map withdrawn = ((state.wanted ?: [:]) as Map).findAll { k, v -> loosens(k as String, confirmedSetting(k as String), v) }
+    if (!withdrawn) return
+    stopWanting(withdrawn.keySet())
+    logWarn "upgrade: a waiting change that loosens a protection was withdrawn and is not sent: ${withdrawn.collect { k, v -> settingLabel(k as String, v) }.join(', ')}. Change it and save again, or run sendSettings to send all preferences"
+}
+
+private static boolean loosens(String key, Object from, Object to) {
+    if (from == null || from == to) return false
+    if (key == "initial_state") return to != "off"
+    if (key == "led") return false
+    BigDecimal before = from as BigDecimal
+    BigDecimal after = to as BigDecimal
+    if (key == "auto_off") return before > 0 && (after == 0 || after > before)
+    return after > before
+}
+
+// Before 1.6.0 a pending request did not record what had left the hub; its count of sent parts tells.
+private void markDeliveredParts() {
+    Map pending = state.rpcPending as Map
+    int sent = (pending?.sent ?: 0) as int
+    if (sent == 0) return
+    if (sent >= (pending.chunks as List).size()) pending.delivered = true
+    else pending.partial = true
+    state.rpcPending = pending
 }
 
 /** The PLUGS_UI "leds" settings the preferences ask for; empty when every LED preference says keep. */
@@ -1055,25 +1042,22 @@ private void dropStalePending() {
         if (pending == null) return
         Long at = pending.at as Long
         if (at != null && now() - at <= seconds * 1000L) return
-        if (key == "rpcPending" && pending.delivered) {
-            state.unsure = (((state.unsure ?: []) as List) + [pending.key]).unique()
-            noteTried(pending.key as String, pending.value)
-        }
-        if (key == "startUpPending") state.unsure = (((state.unsure ?: []) as List) + ["initial_state"]).unique()
         if (pending.key != "config") logWarn "forgetting a ${key == 'wifiPending' ? 'Wi-Fi' : 'settings'} write that never finished"
-        // Like a failed write: not sent again by a later, unrelated save.
-        String setting = key == "startUpPending" ? "initial_state" : pending.key as String
-        if (key != "wifiPending" && (SWITCH_CONFIG_KEYS.contains(setting) || setting == "led") && pendingPlugSettings()[setting] == pending.value) {
-            state.settingsSkip = (((state.settingsSkip ?: []) as List) + [setting]).unique()
-        }
         state.remove(key)
-        if (key == "wifiPending") WIFI_FRAMES.remove(device.id as String)
+        if (key == "wifiPending") {
+            WIFI_FRAMES.remove(device.id as String)
+            return
+        }
+        String setting = key == "startUpPending" ? "initial_state" : pending.key as String
+        if (key == "startUpPending" || pending.delivered) noteUnsure(setting, pending.value)
+        // Like a failed write: not sent again by a later, unrelated save.
+        if (((state.wanted ?: [:]) as Map)[setting] == pending.value) stopWanting([setting])
     }
     Map target = state.wifiTarget as Map
     if (target != null && (target.at == null || now() - (target.at as Long) > WIFI_VERIFY_MS)) {
         endVerification()
         state.remove("wifiReadsLeft")
-        logInfo "forgetting a Wi-Fi change that was never verified"
+        wifiResult("Wi-Fi ${target.network ?: target.value}: not verified (the check never finished)", false)
     }
     WIFI_FRAMES.keySet().toList().each { String id ->                 // passwords do not outlive their setup
         Map staged = WIFI_FRAMES.get(id)
@@ -1102,31 +1086,24 @@ private void startUpRefused(String detail) {
 private void settingsOutcome(String key, value, String result, String detail, boolean skipOnFail = true) {
     String what = settingLabel(key, value)
     String text = "${what}: ${result}${detail ? ' (' + detail + ')' : ''}"
-    // The plug may hold another value than the last one it confirmed: that one is then sent again if asked for.
-    Set unsure = ((state.unsure ?: []) as List) as Set
-    if (result == "accepted") unsure.remove(key)
-    else if (result == "unconfirmed" || result == "restart required") unsure.add(key)
-    state.unsure = unsure as List
-    if (result == "accepted") state.tried = ((state.tried ?: [:]) as Map).findAll { it.key != key }
-    else if (result == "unconfirmed" || result == "restart required") noteTried(key, value)
+    // Where the plug may hold another value than the last one it confirmed, that one is sent again if asked for.
+    if (result == "accepted") state.unsure = ((state.unsure ?: [:]) as Map).findAll { it.key != key }
+    else if (result == "unconfirmed" || result == "restart required") noteUnsure(key, value)
     if (result == "accepted") {
         state.plugSettings = ((state.plugSettings ?: [:]) as Map) + [(key): value]
-        if (CUTOFF_KEYS[key]) state[CUTOFF_KEYS[key] as String] = value     // outlives Configure: the plug keeps running it
         if (key == "bluetooth") sendEvent(name: "bluetooth", value: value)
         if (key == "initial_state") sendEvent(name: "powerOnState", value: value)
         logInfo text
     } else {
         logWarn text
-        // Skipped until the preference changes or sendSettings runs, but only while it still asks for the value
+        // Given up until the preference changes or sendSettings runs, but only while it still asks for the value
         // that failed: one saved while the old write was still out must not inherit its failure.
-        List skip = (state.settingsSkip ?: []) as List
-        if (skipOnFail && pendingPlugSettings()[key] == value) state.settingsSkip = skip + [key]
+        if (skipOnFail && ((state.wanted ?: [:]) as Map)[key] == value) stopWanting([key])
     }
+    if (key == "wifi" && result == "accepted") text += ", checking the connection"
     if (key == "wifi" && result != "not sent") {                                // wifiStatus, wifiIp and wifiNetwork follow: what the plug runs now, whatever it answered
         endVerification()
-        if (result == "accepted") state.wifiTarget = [value: value, at: now()]
-        state.wifiReadsLeft = WIFI_READS
-        runIn(10, "wifiRead")
+        startWifiReads(result == "accepted" ? [value: value, at: now()] : null)
     }
     sendEvent(name: "lastSettingsWrite", value: text)
     if (key != "bluetooth" && key != "wifi") scheduleSettings(2)     // a radio command never starts a settings write
@@ -1136,7 +1113,7 @@ private void settingsOutcome(String key, value, String result, String detail, bo
 private static String settingLabel(String key, value) {
     switch (key) {
         case "initial_state": return "power-on state ${value}"
-        case "bluetooth":     return "Bluetooth ${value}"
+        case "bluetooth":     return "RPC over Bluetooth ${value}"
         case "wifi":          return "Wi-Fi ${value}"
         case "led":           return "LED settings"
         case "auto_off":      return toDecimal(value) > 0 ? "auto-off after ${value} s" : "auto-off off"
@@ -1151,10 +1128,14 @@ private static String settingLabel(String key, value) {
  * (one Zigbee frame holds about 80 bytes; Zigbee2MQTT writes 40 at a time), then polls for the reply.
  * rpcStart sends TxCtl and rpcNext each chunk, once the plug has acknowledged the write before.
  */
-private void sendRpc(String method, Map params, String key, value, int attempt = 1, Integer sameId = null, boolean delivered = false, boolean partial = false) {
+private void sendRpc(String method, Map params, String key, value, Map previous = null) {
     // Ids 1 to 9: with a one-digit id the 46 bytes Hubitat hands over of the reply's opening still reach the key after
     // src on this plug (src is 27 characters), so the opening alone tells result from error (judgeRpcReply).
-    int id = sameId != null ? sameId : (((state.rpcId ?: 0) as int) % 9) + 1
+    // A second try (previous) keeps the id, and what of the first one the plug can have.
+    int id = previous != null ? previous.id as int : (((state.rpcId ?: 0) as int) % 9) + 1
+    int attempt = previous != null ? ((previous.attempt ?: 1) as int) + 1 : 1
+    boolean delivered = previous?.delivered == true
+    boolean partial = previous?.partial == true || ((previous?.out ?: 0) as int) > 0
     state.rpcId = id
     int length = key == "config" ? CONFIG_ID_LENGTHS[attempt - 1] : 0
     def wireId = length ? id.toString().padRight(length, "-") : id
@@ -1166,7 +1147,7 @@ private void sendRpc(String method, Map params, String key, value, int attempt =
     }
     state.rpcPending = [id: id, polls: 0, key: key, value: value, method: method, params: params, attempt: attempt,
                         chunks: chunks, bytes: bytes.length, sent: 0, started: false, awaiting: false, at: now(), out: 0,
-                        delivered: delivered, partial: partial, wireId: wireId.toString()]
+                        delivered: delivered, earlier: delivered, partial: partial, wireId: wireId.toString()]
     logDebug "RPC ${method} ${params}"
     long wait = ((state.rpcBusyMs ?: 0) as long) + RPC_QUIET_MS - now()
     if (wait <= 0) {
@@ -1180,19 +1161,27 @@ private void sendRpc(String method, Map params, String key, value, int attempt =
 
 /** Sends the request's length to TxCtl, unless what held when it was built no longer does. */
 void rpcStart() {
+    migrateState()
     Map pending = state.rpcPending as Map
-    if (pending == null || pending.started) return
-    String blocker = retryBlocker(pending)
-    if (blocker) {
-        rpcStopped(pending, blocker)
-        return
-    }
+    if (pending == null || pending.started || !mayGoOn(pending)) return
     pending.started = true
+    rpcWrite(pending, "0100" + "23" + le32(pending.bytes as int))                                   // TxCtl: length
+}
+
+/** What held when the request was built may not hold now: the load can rise and a preference can change. */
+private boolean mayGoOn(Map pending) {
+    String blocker = retryBlocker(pending)
+    if (blocker) rpcStopped(pending, blocker)
+    return blocker == null
+}
+
+/** One write of the request (the length or a chunk); its acknowledgement is waited for. */
+private void rpcWrite(Map pending, String body) {
     pending.awaiting = true
     pending.at = now()
     state.rpcPending = pending
     runIn(RPC_TIMEOUT_SECONDS, "rpcTimeout")
-    sendZigbee([rpcFrame("02", "0100" + "23" + le32(pending.bytes as int))])                        // TxCtl: length
+    sendZigbee([rpcFrame("02", body)])
 }
 
 /**
@@ -1219,28 +1208,38 @@ private void rpcWriteAcked() {
     runIn(RPC_TIMEOUT_SECONDS, "rpcTimeout")                                    // each acknowledgement restarts the clock
 }
 
+/** A frame of the request was turned down. Only the write that is waiting for its answer can be meant. */
+private void rpcFrameRefused(String detail) {
+    if ((state.rpcPending as Map)?.awaiting != true) {
+        logDebug "RPC: a refusal that no write is waiting for, ignored: ${detail}"
+        return
+    }
+    rpcRefused(detail)
+}
+
+/**
+ * The plug said no. That settles only the try it answers: when an earlier try was sent whole and its answer was lost,
+ * the plug may run the value since then.
+ */
+private void rpcRefused(String detail) {
+    if ((state.rpcPending as Map)?.earlier) rpcResult("unconfirmed", "the repeat was refused, ${detail}, but the plug may have applied the first try, whose answer is missing")
+    else rpcResult("refused", detail)
+}
+
 /** Sends the next chunk. */
 void rpcNext() {
+    migrateState()
     Map pending = state.rpcPending as Map
     if (pending == null || pending.awaiting || !pending.started) return
     List<String> chunks = pending.chunks as List<String>
     int i = ((pending.sent ?: 0) as int) - 1
     if (i < 0 || i >= chunks.size()) return
-    // What held when the request was built may not hold now: the load can rise and a preference can change while
-    // the chunks go out one acknowledgement at a time. The plug is left with part of a request; the next TxCtl
-    // starts a new one.
-    String blocker = retryBlocker(pending)
-    if (blocker) {
-        rpcStopped(pending, blocker)
-        return
-    }
+    // Chunks go out one acknowledgement at a time, so each is checked again. A request stopped here leaves the plug
+    // with part of it; the next TxCtl starts a new one.
+    if (!mayGoOn(pending)) return
     pending.out = i + 1
     if (pending.out == chunks.size()) pending.delivered = true                  // the plug may run it from here on
-    pending.awaiting = true
-    pending.at = now()
-    state.rpcPending = pending
-    runIn(RPC_TIMEOUT_SECONDS, "rpcTimeout")
-    sendZigbee([rpcFrame("02", chunks[i])])
+    rpcWrite(pending, chunks[i])
 }
 
 /** Reads the reply length and the next reply chunk, a few times until the answer can be judged. */
@@ -1264,6 +1263,7 @@ void rpcPoll() {
  * unconfirmed. On 2026-10-15 one of five live writes needed exactly that.
  */
 void rpcTimeout() {
+    migrateState()
     Map pending = state.rpcPending as Map
     if (pending == null) return
     long left = (pending.at as Long) + RPC_TIMEOUT_SECONDS * 1000L - now()
@@ -1282,16 +1282,11 @@ void rpcTimeout() {
     int attempt = (pending.attempt ?: 1) as int
     int attempts = pending.key == "config" ? CONFIG_ID_LENGTHS.size() : RPC_ATTEMPTS
     if (attempt < attempts) {
-        String reason = retryBlocker(pending)
-        if (reason) {
-            rpcStopped(pending, reason)
-            return
-        }
+        if (!mayGoOn(pending)) return
         logDebug "RPC ${pending.method}: no readable answer, asking once more"
         unschedule("rpcPoll")
         unschedule("rpcNext")
-        sendRpc(pending.method as String, pending.params as Map, pending.key as String, pending.value, attempt + 1, pending.id as Integer,
-                pending.delivered == true, pending.partial == true || ((pending.out ?: 0) as int) > 0)
+        sendRpc(pending.method as String, pending.params as Map, pending.key as String, pending.value, pending)
         return
     }
     String again = pending.key == "bluetooth" ? "run setBluetooth again" : (pending.key == "wifi" ? "run wifiOnOff again" : "run sendSettings to send it again")
@@ -1334,6 +1329,28 @@ private String shellyFrame(String cluster, String command, String body) {
     return "he raw 0x${device.deviceNetworkId} 1 0xEF ${cluster} {04${mfg}${String.format('%02X', seq)}${command}${body}} {0xC001}".toString()
 }
 
+/** Shelly's clusters live on endpoint EF, all others on endpoint 01. An endpoint Hubitat leaves out is accepted. */
+private boolean fromThisPlug(String cluster, Map descMap) {
+    if (cluster in ["FC01", "FC02"]) return fromPlugServer(descMap)
+    String endpoint = (descMap.sourceEndpoint ?: descMap.endpoint) as String
+    if (endpoint == null || endpoint == "01") return true
+    logDebug "ignored: ${cluster} from endpoint ${endpoint}, not the plug's 01"
+    return false
+}
+
+/** Whether a frame says anything: at least one attribute record, or the content of an answer. A bare cluster command counts. */
+private static boolean hasPayload(Map descMap) {
+    String command = (descMap.command as String)?.toUpperCase()
+    if (descMap.attrId != null) {
+        if (command == "01" && descMap.status != null && descMap.status != "00") return true          // "unsupported" is an answer too
+        return ([descMap] + ((descMap.additionalAttrs ?: []) as List)).any { Map a -> a.attrId != null && a.value }
+    }
+    List<String> data = (descMap.data ?: []) as List<String>
+    if (descMap.isClusterSpecific == true) return true
+    if (command == "01" || command == "0A") return !decodeAttributeRecords(data, command == "01").isEmpty()
+    return !data.isEmpty()
+}
+
 /**
  * Only the plug's own answers on Shelly's clusters: its endpoint, profile and manufacturer, server to client. A field
  * Hubitat leaves out is accepted.
@@ -1352,21 +1369,17 @@ private boolean fromPlugServer(Map descMap) {
 /** FC01 frames: write and default responses to the request, read responses with the reply. */
 private void parseRpc(Map descMap) {
     // Hubitat hands over no ZCL sequence number, so an acknowledgement cannot be matched to the write it answers.
-    if (!fromPlugServer(descMap)) return
     String command = (descMap.command as String)?.toUpperCase()
     List<String> d = (descMap.data ?: []) as List<String>
     if (command == "04") {
-        if (!d) return                                                          // says nothing about any write
-        if (d[0] != "00") {
-            rpcResult("refused", "the plug rejected the request frame: ${zclStatus(d[0])}")
-        } else {
-            rpcWriteAcked()
-        }
+        if (d.size() == 1 && d[0] == "00") rpcWriteAcked()
+        else if (d && d[0] != "00") rpcFrameRefused("the plug rejected the request frame: ${zclStatus(d[0])}")
+        else logDebug "RPC: a write response that says nothing, ignored: ${d}"
         return
     }
     if (command == "0B") {
         if (d.size() >= 2 && d[1] != "00") {
-            if (d[0] == "02") rpcResult("refused", "the plug answered ${zclStatus(d[1])}")   // to a write of ours
+            if (d[0] == "02") rpcFrameRefused("the plug answered ${zclStatus(d[1])}")       // to a write of ours
             else logDebug "RPC: command ${d[0]} answered ${zclStatus(d[1])}"              // a read; the next poll asks again
         }
         return
@@ -1475,44 +1488,41 @@ private void judgeRpcReply() {
         refused = (head + tail).contains('"error"')
         accepted = (head + tail).contains('"result"')
     } else if (!refused && !accepted && pending.replyLength != null) {
-        if (tail.contains('restart_required') && successLengthMatches(head, tail, pending)) accepted = true
-        else if (tail.contains('"code":') && !successLengthMatches(head, tail, pending)) refused = true
+        // Is the reported length exactly that of a success with the restart_required value the tail shows? An error
+        // reply is longer, and a stale tail of an earlier reply must not confirm the request after it (2026-10-15
+        // reviews: with a tolerance of one byte, the previous request's success passed for this one's). A tail
+        // carries nothing else that ties it to a request, so this is the last resort for an opening cut before the
+        // key; this plug's ids and src keep it from ever being needed.
+        boolean successLength = lengthIs(head, tail.contains('"restart_required":true') ? "true" : "false", pending)
+        if (tail.contains('restart_required') && successLength) accepted = true
+        else if (tail.contains('"code":') && !successLength) refused = true
     }
     if (refused) {
         def code = (head + tail) =~ /"code":(-?\d+)/
-        rpcResult("refused", code.find() ? "error ${code.group(1)}" : "error, its code cut off")
+        rpcRefused(code.find() ? "error ${code.group(1)}" : "error, its code cut off")
     } else if (accepted) {
         // The opening can arrive before the part that says whether a restart is needed: one more poll fetches it.
-        boolean known = (head + tail).contains('"restart_required":') || pending.replyLength != null
+        // Only the plug's own word tells, in the text or by the exact length of one of the two answers.
+        String text = head + tail
+        boolean atOnce = text.contains('"restart_required":false') || lengthIs(head, "false", pending)
+        boolean later = text.contains('"restart_required":true') || lengthIs(head, "true", pending)
         int polls = (pending.polls ?: 0) as int
-        if (!known && (pending.method as String).endsWith("SetConfig") &&
-                (pending.acceptedPoll == null || polls <= (pending.acceptedPoll as int))) {
+        if (atOnce == later && (pending.acceptedPoll == null || polls <= (pending.acceptedPoll as int))) {
             if (pending.acceptedPoll == null) {
                 pending.acceptedPoll = polls
                 state.rpcPending = pending
             }
             return
         }
-        boolean restart = (head + tail).contains('"restart_required":true') || lengthIs(head, "true", pending)
-        String detail = known ? null : "the plug did not say whether it needs a restart"
-        if (restart) detail = "the plug stored it and applies it after a restart; the driver never restarts it, unplug it when convenient"
-        rpcResult(restart ? "restart required" : "accepted", detail)
+        if (atOnce == later) rpcResult("unconfirmed", "the plug took it but ${atOnce ? 'gave conflicting answers on' : 'did not say'} whether it needs a restart, so it may not be in effect")
+        else if (later) rpcResult("restart required", "the plug stored it and applies it after a restart; the driver never restarts it, unplug it when convenient")
+        else rpcResult("accepted", null)
     } else {
         logDebug "RPC reply not judged yet: ${head}${tail}"
     }
 }
 
-/**
- * Whether the reply length the plug reported is exactly what a SetConfig success for this request id and this
- * plug measures, with the restart_required value the tail shows. An error reply is longer, and a stale tail of
- * an earlier reply must not confirm the request after it (2026-10-15 reviews: with a tolerance of one byte, the
- * previous request's success passed for this one's). A tail carries nothing else that ties it to a request, so
- * this is the last resort for an opening cut before the key; this plug's ids and src keep it from ever being needed.
- */
-private static boolean successLengthMatches(String head, String tail, Map pending) {
-    return lengthIs(head, tail.contains('"restart_required":true') ? "true" : "false", pending)
-}
-
+/** Whether the reply length the plug reported is exactly that of a SetConfig success for this request id and plug. */
 private static boolean lengthIs(String head, String restartRequired, Map pending) {
     Long len = pending.replyLength as Long
     def id = head =~ /^\{"id":(\d+)/
@@ -1553,30 +1563,19 @@ void setWifi(String network, String password = null) {
     byte[] name = (network ?: "").getBytes("UTF-8")
     byte[] pass = (password ?: "").getBytes("UTF-8")
     dropStalePending()
-    if (state.wifiPending != null) {
-        wifiOutcome(network, "not sent", "another Wi-Fi write is in progress; try again in a minute")
+    String blocker = setWifiBlocker(name, pass)
+    if (blocker) {
+        wifiOutcome(network, "not sent", blocker)
         return
     }
-    if ((state.rpcPending as Map)?.key == "wifi") {                             // sent, or still being retried
-        wifiOutcome(network, "not sent", "wifiOnOff is still in progress; try again in a minute")
-        return
-    }
-    if (name.length < 1 || name.length > 32) {
-        wifiOutcome(network, "not sent", "the network name must be 1 to 32 bytes")
-        return
-    }
-    if (pass.length != 0 && (pass.length < 8 || pass.length > 63)) {
-        wifiOutcome(network, "not sent", "a password has 8 to 63 characters; leave it empty for an open network")
-        return
-    }
-    // Action 0 resets the staged values to what the plug runs, right before they are edited. Then enable and SSID,
+    // Action 0 reloads the plug's configuration into the attributes, right before they are edited. Then enable and SSID,
     // as Zigbee2MQTT writes them. Not DHCP: a test plug answered READ_ONLY (0x88) for 0x0003 on 2026-10-15, and the
     // plug uses DHCP unless given a static address.
     List<String> frames = [wifiWrite(attrLe(0x0002) + "20" + "00")]
     frames << wifiWrite(boolRecord(0x0004, true) + textRecord(0x0005, name))
     frames << wifiWrite(textRecord(0x0006, pass))                     // the password; an empty one clears what the plug holds
     frames << wifiWrite(attrLe(0x0002) + "20" + "01")                 // Action 1: apply
-    endVerification()
+    supersedeVerification()
     WIFI_FRAMES.put(device.id as String, [dni: device.deviceNetworkId as String, at: now(), frames: new ArrayList<String>(frames)])
     // A write response names no attribute, so wait until no Wi-Fi write of ours (an
     // earlier setup) can still be answered, and count only acknowledgements earned after the first frame.
@@ -1589,11 +1588,24 @@ void setWifi(String network, String password = null) {
     if (waitSeconds) runIn(waitSeconds, "wifiStart") else wifiStart()
 }
 
+/** Why setWifi must send nothing, or null. */
+private String setWifiBlocker(byte[] name, byte[] pass) {
+    if (state.wifiPending != null) return "another Wi-Fi write is in progress; try again in a minute"
+    if ((state.rpcPending as Map)?.key == "wifi") {                             // sent, or still being retried
+        return "wifiOnOff is still in progress; try again in a minute"
+    }
+    if (name.length < 1 || name.length > 32) return "the network name must be 1 to 32 bytes"
+    if (pass.length != 0 && (pass.length < 8 || pass.length > 63)) {
+        return "a password has 8 to 63 characters; leave it empty for an open network"
+    }
+    return null
+}
+
 /** Sends the first frame of a staged setup. */
 void wifiStart() {
     Map pending = state.wifiPending as Map
     if (pending == null || ((pending.sent ?: 0) as int) > 0) return
-    if (!wifiSendNext(pending)) return                               // the hub restarted mid-way; wifiTimeout reports it
+    wifiSendNext(pending)                              // nothing staged after a hub restart: wifiTimeout reports it
 }
 
 /** Sends the next staged frame; false when none is staged for the network id the device has now. */
@@ -1636,14 +1648,8 @@ private void wifiWriteAcked() {
         runIn(WIFI_GAP_SECONDS, "wifiNext")
         return
     }
-    // The address the plug had on another network proves nothing about this one.
-    String before = device.currentValue("wifiNetwork") == pending.network ? null : device.currentValue("wifiIp")
-    // Already joined to a network of this name: that it is joined says nothing until it has left once.
-    boolean same = device.currentValue("wifiNetwork") == pending.network && device.currentValue("wifiStatus") == "got ip"
-    wifiFinish("accepted", "wifiStatus and wifiIp show when it has joined")
-    state.wifiTarget = [network: pending.network, oldIp: before, at: now(), same: same]
-    state.wifiReadsLeft = WIFI_READS
-    runIn(10, "wifiRead")
+    wifiFinish("accepted", "checking the connection: wifiStatus and wifiIp show when it has joined")
+    startWifiReads([network: pending.network, at: now()])
 }
 
 /** WIFI_GAP_SECONDS after an acknowledgement: the next frame of the setup. */
@@ -1664,6 +1670,13 @@ void wifiTimeout() {
     wifiFinish("unconfirmed", "not every write was acknowledged in ${WIFI_TIMEOUT_SECONDS} s; run setWifi again")
 }
 
+/** After a Wi-Fi change: reads the state back, and judges it against target unless that is null. */
+private void startWifiReads(Map target) {
+    if (target != null) state.wifiTarget = target
+    state.wifiReadsLeft = WIFI_READS
+    runIn(10, "wifiRead")
+}
+
 /** Reads Status and IP, a few times after a Wi-Fi change, until it shows or the reads are used up. */
 void wifiRead() {
     Map target = state.wifiTarget as Map
@@ -1676,7 +1689,7 @@ void wifiRead() {
         if (target != null) runIn(15, "wifiVerifyEnd")
     }
     // Only what this poll answers counts.
-    if (target != null) state.wifiTarget = target.findAll { it.key in ["network", "value", "oldIp", "at", "same", "left"] }
+    if (target != null) state.wifiTarget = target.findAll { it.key in ["network", "value", "at", "left"] }
     sendZigbee(wifiReads())
 }
 
@@ -1690,40 +1703,66 @@ private List<String> wifiReads() {
     return cmds
 }
 
-/** Ends the verification when what the last poll answered is what was asked for. */
+/**
+ * Ends the check early when the last poll settles it. Only connectivity is ever claimed. 0x0005 is the network the
+ * plug is set to, not the one it is on (Shelly lets it fall back to a second one), the password cannot be read, and
+ * an address proves nothing: DHCP may hand out the same one again. WiFi.GetStatus over cluster FC01 would name the
+ * network, but the hub loses 4 of every 50 bytes of a reply, so a name can come back cut, and a plug in testing
+ * stopped answering FC01 while its Wi-Fi was on.
+ */
 private void checkWifiTarget() {
     Map target = state.wifiTarget as Map
     if (target == null) return
     boolean connected = target.status == "got ip" && target.ip != null
-    boolean met
-    String label
+    String seen
     if (target.network != null) {
-        label = "Wi-Fi ${target.network}"
-        met = connected && target.ssid == target.network && target.ip != target.oldIp && (target.same != true || target.left == true)
+        // Until the plug was seen off the network, this may still be the connection from before the change.
+        if (!connected || target.left != true || target.ssid != target.network) return
+        seen = "connected, address ${target.ip} (network and password not verified)"
+    } else if (target.value == "on") {
+        if (!connected) return
+        seen = "connected, address ${target.ip} (network not verified)"
     } else {
-        label = "Wi-Fi ${target.value}"
-        met = target.value == "on" ? connected : target.status == "disconnected"
+        if (target.status != "disconnected") return
+        seen = "accepted, the station reports disconnected"
     }
-    if (!met) return
     endVerification()
     state.remove("wifiReadsLeft")
     unschedule("wifiRead")
-    logInfo "${label}: ${target.value == 'off' ? 'confirmed, the station is disconnected' : 'connected, address ' + target.ip}"
+    wifiResult("Wi-Fi ${target.network ?: target.value}: ${seen}", true)
 }
 
-/** The reads are used up and the plug never showed what was asked for. */
+/** The reads are used up: say what the last one showed. */
 void wifiVerifyEnd() {
     Map target = state.wifiTarget as Map
     if (target == null) return
     endVerification()
-    String seen = target.status == null ? "no answer from the plug" : "the plug answered status ${target.status}, address ${target.ip ?: 'none'}"
-    if (target.ip != null && target.ip == target.oldIp) seen += ", the one it had on the network before"
-    if (target.same == true && target.left != true && target.status == "got ip") {
-        seen = "still on the same network, which says nothing about the password that was typed"
+    String name = "Wi-Fi ${target.network ?: target.value}"
+    boolean connected = target.status == "got ip" && target.ip != null
+    if (connected && target.network != null && target.ssid == target.network) {
+        // The plug may have reconnected between two reads, with the address it had: that is not a failure.
+        wifiResult("${name}: connected, address ${target.ip} (no reconnect was seen; network and password not verified)", true)
+        return
     }
-    String text = "Wi-Fi ${target.network ?: target.value}: not verified (${seen})"
-    logWarn text
+    String seen = target.status == null ? "no answer from the plug" : "the plug answered status ${target.status}, address ${target.ip ?: 'none'}"
+    if (connected && target.network != null) {
+        seen += target.ssid == null ? ", and not which network it is set to" : ", and is set to network ${target.ssid}"
+    }
+    if (target.value == "on") seen += "; on uses the network and password saved on the plug, and if it has none, run setWifi"
+    wifiResult("${name}: not verified (${seen})", false)
+}
+
+/** How a Wi-Fi change ended: one log line and lastSettingsWrite. */
+private void wifiResult(String text, boolean good) {
+    if (good) logInfo text else logWarn text
     sendEvent(name: "lastSettingsWrite", value: text)
+}
+
+/** A new Wi-Fi command goes out while the one before is still being checked: say how that one ended. */
+private void supersedeVerification() {
+    Map target = state.wifiTarget as Map
+    endVerification()
+    if (target != null) wifiResult("Wi-Fi ${target.network ?: target.value}: not verified (replaced by a newer Wi-Fi command)", false)
 }
 
 private void endVerification() {
@@ -1743,32 +1782,24 @@ private void wifiFinish(String result, String detail) {
 }
 
 private void wifiOutcome(String network, String result, String detail) {
-    String text = "Wi-Fi${network ? ' ' + network : ''}: ${result}${detail ? ' (' + detail + ')' : ''}"
-    if (result == "accepted") {
-        logInfo text
-    } else {
-        logWarn text
-    }
-    sendEvent(name: "lastSettingsWrite", value: text)
+    wifiResult("Wi-Fi${network ? ' ' + network : ''}: ${result}${detail ? ' (' + detail + ')' : ''}", result == "accepted")
 }
 
 /** FC02 frames: write responses to a setWifi, read responses with Status, IP and SSID. */
 private void parseWifi(Map descMap) {
-    if (!fromPlugServer(descMap)) return
     String command = (descMap.command as String)?.toUpperCase()
     List<String> d = (descMap.data ?: []) as List<String>
     if (command == "04") {
-        if (d && d[0] != "00") {
-            if (wifiSetupActive()) wifiFinish("refused", "attribute ${d.size() >= 3 ? d[2] + d[1] : '?'}: ${zclStatus(d[0])}")
-        } else {
-            wifiWriteAcked()
-        }
+        if (d == ["00"]) wifiWriteAcked()                              // success is this one byte, for all attributes together
+        else if (!d || d[0] == "00") logDebug "FC02: malformed write response ${d}, ignored"
+        else if (wifiAwaitsAnswer()) wifiFinish("refused", "attribute ${d.size() >= 3 ? d[2] + d[1] : '?'}: ${zclStatus(d[0])}")
+        else logDebug "FC02: a refusal none of this setup waits for (${zclStatus(d[0])}), ignored"
         return
     }
     if (command == "0B") {
         if (d.size() >= 2 && d[1] != "00") {
             if (d[1] == "C3") state.wifiSupported = false
-            if (d[0] == "02" && wifiSetupActive()) wifiFinish("refused", "the plug answered ${zclStatus(d[1])}")
+            if (d[0] == "02" && wifiAwaitsAnswer()) wifiFinish("refused", "the plug answered ${zclStatus(d[1])}")
             else logDebug "FC02: command ${d[0]} answered ${zclStatus(d[1])}"
         }
         return
@@ -1784,34 +1815,42 @@ private void parseWifi(Map descMap) {
         state.wifiSupported = true
         String text = hexToText(r.value as String)
         Map target = state.wifiTarget as Map
-        if (r.attrId == "0000") {
-            String v = text ?: "unknown"
-            if (device.currentValue("wifiStatus") != v) logInfo "Wi-Fi status: ${v}"
-            sendEvent(name: "wifiStatus", value: v)
-            if (target != null) state.wifiTarget = target + [status: v] + (v != "got ip" ? [left: true] : [:])
-        } else if (r.partial) {
-            logDebug "FC02/${r.attrId}: cut short, ignored"           // half an address or name says nothing
+        if (r.partial) {
+            logDebug "FC02/${r.attrId}: cut short, ignored"           // half a status, an address or a name says nothing
+        } else if (r.attrId == "0000") {
+            if (!text) return                                         // an empty status is no status
+            publishWifi("wifiStatus", "Wi-Fi status", text)
+            if (target != null) {
+                Map next = target + [status: text]
+                if (text != "got ip") next.remove("ip")                       // an address read before this no longer counts
+                if (text in ["disconnected", "connecting"]) next.left = true
+                state.wifiTarget = next
+            }
         } else if (r.attrId == "0001") {
             boolean known = text && text != "0.0.0.0"                     // a test plug reported 0.0.0.0 while connecting
             String v = known ? text : "none"
-            if (device.currentValue("wifiIp") != v) logInfo "Wi-Fi address: ${v}"
-            sendEvent(name: "wifiIp", value: v)
-            if (target != null && known && text ==~ /\d+(\.\d+){3}/) state.wifiTarget = target + [ip: v]
+            publishWifi("wifiIp", "Wi-Fi address", v)
+            if (target != null) {
+                Map next = target.findAll { it.key != "ip" }
+                if (known && text ==~ /\d+(\.\d+){3}/ && target.status in [null, "got ip"]) next.ip = v
+                state.wifiTarget = next
+            }
         } else if (r.attrId == "0005") {
             String v = text ?: "none"
-            if (device.currentValue("wifiNetwork") != v) logInfo "Wi-Fi network: ${v}"
-            sendEvent(name: "wifiNetwork", value: v)
+            publishWifi("wifiNetwork", "Wi-Fi network", v)
             if (target != null) state.wifiTarget = target + [ssid: v]
         }
     }
     checkWifiTarget()
 }
 
-/** A setup that has sent at least one frame: only then is a Wi-Fi write response, good or bad, about it. */
-private boolean wifiSetupActive() {
-    Map pending = state.wifiPending as Map
-    return pending != null && ((pending.sent ?: 0) as int) > 0
+private void publishWifi(String attribute, String label, String value) {
+    if (device.currentValue(attribute) != value) logInfo "${label}: ${value}"
+    sendEvent(name: attribute, value: value)
 }
+
+/** A setup has a frame out that is not answered yet: only then is a Wi-Fi write response, good or bad, about it. */
+private boolean wifiAwaitsAnswer() { return (state.wifiPending as Map)?.awaiting == true }
 
 private String wifiWrite(String records) {
     return shellyFrame("0xFC02", "02", records)
@@ -1844,8 +1883,13 @@ def parse(String description) {
         logDebug "ignored: neither an attribute nor a command"
         return null
     }
+    String cluster = ((descMap.cluster ?: descMap.clusterId) as String).toUpperCase()
+    if (!fromThisPlug(cluster, descMap)) return null
+    if (!hasPayload(descMap)) {
+        logDebug "ignored: a frame without content"
+        return null
+    }
     noteAnswer()
-    String cluster = ((descMap.cluster ?: descMap.clusterId) as String)?.toUpperCase()
     if (cluster == "FC01") {
         parseRpc(descMap)
         return null
@@ -1854,67 +1898,55 @@ def parse(String description) {
         parseWifi(descMap)
         return null
     }
-    if ((descMap.command as String)?.toUpperCase() == "0A" && cluster in REPORT_CLUSTERS) noteReport(cluster, descMap)
     if (descMap.attrId != null) {
         // A report or read response; the plug bundles attributes, so take every one of them.
-        handleAttribute(cluster, descMap.attrId as String, descMap.encoding as String, descMap.value as String)
-        descMap.additionalAttrs?.each { Map a ->
-            handleAttribute(cluster, a.attrId as String, (a.encoding ?: null) as String, a.value as String)
-        }
+        boolean report = (descMap.command as String)?.toUpperCase() == "0A"
+        takeAttribute(cluster, descMap, report)
+        descMap.additionalAttrs?.each { Map a -> takeAttribute(cluster, a, report) }
     } else if (descMap.command != null) {
         parseCatchall(cluster, descMap)
     }
     return null
 }
 
-private void handleAttribute(String cluster, String attrId, String encoding, String value) {
+/** One attribute of a report or a read response; a report whose value was usable proves that its reporting works. */
+private void takeAttribute(String cluster, Map a, boolean report) {
+    boolean usable = handleAttribute(cluster, a.attrId as String, a.encoding as String, a.value as String)
+    if (usable && report && cluster in REPORT_CLUSTERS) noteReport(cluster, a.attrId as String)
+}
+
+/** Takes one attribute value. False when it was not usable: unknown to this driver, malformed or an "invalid" marker. */
+private boolean handleAttribute(String cluster, String attrId, String encoding, String value) {
     String attr = attrId?.toUpperCase()
-    if (attr == null || value == null) return
-    if (cluster == "0006" && attr == "0000") {
-        handleSwitch(value)
-        return
+    if (attr == null || !value) return false
+    switch ("${cluster}/${attr}".toString()) {
+        case "0006/0000": return handleSwitch(value)
+        case "0000/4000": return handleSoftwareBuild(value, encoding)
+        case "0B04/0510": return handlePowerFactor(value, encoding)
+        case "0006/4003": return handlePowerOnState(value)
+        case "0003/0000":
+            logInfo "identify: ${decodeRaw(value, encoding, 'uint16') ?: 0} s left"
+            return true
+        case "0702/0300":
+            if (value.toUpperCase() != "00") logWarn "the plug counts energy in unit ${value}, not kWh; energy readings may be off"
+            return true
     }
-    if (cluster == "0000" && attr == "4000") {
-        handleSoftwareBuild(value, encoding)
-        return
-    }
-    if (cluster == "0B04" && attr == "0510") {
-        handlePowerFactor(value, encoding)
-        return
-    }
-    if (cluster == "0006" && attr == "4003") {
-        handlePowerOnState(value)
-        return
-    }
-    if (cluster == "0003" && attr == "0000") {
-        logInfo "identify: ${decodeRaw(value, encoding, 'uint16') ?: 0} s left"
-        return
-    }
-    if (cluster == "FC21") {
-        handleLightLevel(attr, value, encoding)
-        return
-    }
-    if (cluster == "0702" && attr == "0300") {
-        if (value.toUpperCase() != "00") logWarn "the plug counts energy in unit ${value}, not kWh; energy readings may be off"
-        return
-    }
+    if (cluster == "FC21") return handleLightLevel(attr, value, encoding)
     Map hit = lookupAttribute(cluster, attr)
     if (hit == null) {
         logDebug "ignored ${cluster}/${attr} = ${value}"
-        return
+        return false
     }
-    if (hit.role == "value") handleMeasurement(hit.q as String, value, encoding)
-    else handleScale(hit.q as String, hit.role as String, value)
+    if (hit.role == "value") return handleMeasurement(hit.q as String, value, encoding)
+    handleScale(hit.q as String, hit.role as String, value)
+    return true
 }
 
-private void handleSwitch(String hex) {
-    String value
-    switch (hex?.toUpperCase()) {
-        case "00": value = "off"; break
-        case "01": value = "on"; break
-        default:
-            logDebug "switch: ${hex} is not an on/off value, ignored"
-            return
+private boolean handleSwitch(String hex) {
+    String value = ["00": "off", "01": "on"][hex?.toUpperCase()]
+    if (value == null) {
+        logDebug "switch: ${hex} is not an on/off value, ignored"
+        return false
     }
     String type = "physical"
     boolean late = false                                     // the answer to a command of ours, past the echo window
@@ -1952,6 +1984,7 @@ private void handleSwitch(String hex) {
     }
     if (changed && value == "off") state.offAtMs = now()     // readings from before this say nothing about the next cycle
     sendEvent(name: "switch", value: value, type: type, descriptionText: text)
+    return true
 }
 
 /**
@@ -1968,7 +2001,7 @@ private void checkTrip() {
     BigDecimal peak = toDecimal(state.peakWatts)
     BigDecimal limit = acceptedPowerLimit()
     boolean quick = !timer && onAt != null && now() - onAt <= TRIP_WINDOW_MS && (state.onType == "digital" || peak > 0)
-    BigDecimal load = tripLoad()
+    BigDecimal load = recentLoad("power")
     boolean heavy = load >= limit * TRIP_LOAD_SHARE
     String text = null
     if (quick || heavy) {
@@ -2014,7 +2047,7 @@ private boolean timerDue() {
 
 /** A trip against the current limit the plug confirmed (or its 15 A), judged on the recent current like the load in watts; null if none. */
 private String ampsTrip() {
-    BigDecimal amps = tripAmps()
+    BigDecimal amps = recentLoad("current")
     BigDecimal limit = acceptedCurrentLimit()
     if (amps < limit * TRIP_LOAD_SHARE) return null
     return "switched itself off under load, at up to ${amps.setScale(1, BigDecimal.ROUND_HALF_UP)} A (limit ${limit} A${limitNote("current_limit", limit, PLUG_MAX_AMPS)}): likely its overcurrent protection"
@@ -2024,15 +2057,15 @@ private String ampsTrip() {
 private String voltsTrip() {
     BigDecimal limit = acceptedVoltageLimit()
     Long lastMs = state.lastVoltsMs as Long
-    if (limit == null || lastMs == null || now() - lastMs > powerReadingFreshMs()) return null
+    if (limit == null || lastMs == null || now() - lastMs > readingFreshMs("voltage")) return null
     BigDecimal volts = toDecimal(state.lastVolts)
     if (volts < limit * TRIP_VOLTS_SHARE) return null
     return "switched itself off at ${volts.setScale(1, BigDecimal.ROUND_HALF_UP)} V on the mains (limit ${limit} V${limitNote("voltage_limit", limit, null)}): likely its overvoltage protection"
 }
 
 /**
- * The load the plug carried into the off, from its power readings since it was switched on (state.watts, newest
- * first; an earlier cycle's load is not this one's). A protection trip reports the cut, 0 W once or more, moments
+ * The load (watts for "power", amps for "current") the plug carried into the off, from its readings of that quantity
+ * since it was switched on (newest first; an earlier cycle's load is not this one's). A protection trip reports the cut, 0 W once or more, moments
  * before the off: within the grace time a reading that drops to under half the load before it is that cut, so the
  * load before it stands. An older reading stands as it is: a load that fell to 50 W minutes ago is judged at
  * 50 W, whatever it drew before. The plug reports power on a change, so a steady load reports once per cycle,
@@ -2041,16 +2074,15 @@ private String voltsTrip() {
  * as long as the on itself is that recent (the review of 1.4.5). A reading older than a reporting period is no
  * evidence on its own; it is when a newer one within the grace time shows that it held until then.
  */
-private BigDecimal tripLoad() { return recentLoad((state.watts ?: []) as List, state.lastWatts, state.lastWattsMs) }
-
-/** The current the plug carried into the off, judged like the load in watts from its current readings (state.amps). */
-private BigDecimal tripAmps() { return recentLoad((state.amps ?: []) as List, state.lastAmps, state.lastAmpsMs) }
-
-private BigDecimal recentLoad(List readings, lastValue, lastMs) {
-    if (!readings && lastValue != null) readings = [[lastValue, lastMs ?: 0L]]   // 1.4.3 kept one power reading, 1.5.0 one current reading
+private BigDecimal recentLoad(String q) {
+    Map keys = READING_KEYS[q] as Map
+    List readings = (state[keys.history as String] ?: []) as List
+    def lastValue = state[keys.value as String]
+    // 1.4.3 kept one power reading, 1.5.0 one current reading
+    if (!readings && lastValue != null) readings = [[lastValue, state[keys.ms as String] ?: 0L]]
     Long onAt = state.onAtMs as Long
     long graceFrom = now() - TRIP_DROP_GRACE_MS
-    long fresh = now() - powerReadingFreshMs()
+    long fresh = now() - readingFreshMs(q)
     BigDecimal load = null
     boolean changedJustNow = readings && ((readings[0] as List)[1] as Long) >= graceFrom
     if (onAt != null && onAt >= fresh) {
@@ -2068,12 +2100,12 @@ private BigDecimal recentLoad(List readings, lastValue, lastMs) {
     return load ?: 0
 }
 
-private void handleMeasurement(String q, String hex, String encoding) {
+private boolean handleMeasurement(String q, String hex, String encoding) {
     Map d = QUANTITIES[q] as Map
     Long raw = decodeRaw(hex, encoding, d.type as String)
     if (raw == null) {
         logDebug "${d.event}: no valid reading (${hex})"
-        return
+        return false
     }
     Map sc = scaleOf(q)
     BigDecimal exact = new BigDecimal(raw).multiply(new BigDecimal(sc.mult as Long))
@@ -2082,23 +2114,20 @@ private void handleMeasurement(String q, String hex, String encoding) {
     BigDecimal value = adjust(q, exact).setScale(d.decimals as Integer, BigDecimal.ROUND_HALF_UP)
     String text = "${device.displayName} ${d.event} is ${value} ${d.unit}"
     if (device.currentValue(d.event as String)?.toString() != value.toString()) logInfo text
-    if (q == "power") {
-        // The plug's own watts, before any adjustment: its protection and the cutoff go by these.
-        state.lastWatts = plain
-        state.lastWattsMs = now()
-        state.watts = [[plain, now()]] + ((state.watts ?: []) as List).take(WATTS_HISTORY - 1)
-        if (device.currentValue("switch") == "on" && plain > toDecimal(state.peakWatts)) state.peakWatts = plain
+    Map keys = READING_KEYS[q] as Map
+    if (keys) {
+        // The plug's own value, before any adjustment: its protection, the trips and the limit guards go by these.
+        state.readingMax = ((state.readingMax ?: [:]) as Map) + [(q): reportMaxSecondsSetting()]
+        state[keys.value as String] = plain
+        state[keys.ms as String] = now()
+        if (keys.history) {
+            String history = keys.history as String
+            state[history] = [[plain, now()]] + ((state[history] ?: []) as List).take(WATTS_HISTORY - 1)
+        }
     }
-    if (q == "current") {                                                        // the current limit guard and a trip under current go by these
-        state.lastAmps = plain
-        state.lastAmpsMs = now()
-        state.amps = [[plain, now()]] + ((state.amps ?: []) as List).take(WATTS_HISTORY - 1)
-    }
-    if (q == "voltage") {                                                        // the voltage limit guard goes by these
-        state.lastVolts = plain
-        state.lastVoltsMs = now()
-    }
+    if (q == "power" && device.currentValue("switch") == "on" && plain > toDecimal(state.peakWatts)) state.peakWatts = plain
     sendEvent(name: d.event, value: value, unit: d.unit, descriptionText: text)
+    return true
 }
 
 private void handleScale(String q, String role, String hex) {
@@ -2127,13 +2156,13 @@ private void handleScale(String q, String role, String hex) {
 
 /** Forgets the stored readings of one quantity and their history. */
 private void dropReadings(String q) {
-    Map keys = [power: ["lastWatts", "lastWattsMs", "watts"], current: ["lastAmps", "lastAmpsMs", "amps"], voltage: ["lastVolts", "lastVoltsMs"]]
-    ((keys[q] ?: []) as List).each { state.remove(it) }
+    (READING_KEYS[q] as Map)?.values()?.each { state.remove(it as String) }
+    state.readingMax = ((state.readingMax ?: [:]) as Map).findAll { it.key != q }
 }
 
-private void handleSoftwareBuild(String value, String encoding) {
+private boolean handleSoftwareBuild(String value, String encoding) {
     String build = decodeCharString(value, encoding)
-    if (!build) return
+    if (!build) return false
     if (device.getDataValue("softwareBuild") != build) device.updateDataValue("softwareBuild", build)
     // The hub keeps firmwareMT (manufacturer-image-version) from the plug's OTA queries; together with
     // the software build it names the firmware. one plug kept softwareBuild 02000021 from pairing while
@@ -2153,19 +2182,20 @@ private void handleSoftwareBuild(String value, String encoding) {
         if (lastChange != null && now() - lastChange < FIRMWARE_SETTLE_MS && !parts.any { counted.contains(it) }) {
             state.firmwareParts = counted + parts
             logDebug "firmware label ${previous} -> ${firmware}; the units were re-read ${Math.round((now() - lastChange) / 1000.0)} s ago"
-            return
+            return true
         }
         state.firmwareChangedMs = now()
         state.firmwareParts = parts
         logWarn "firmware changed from ${previous} to ${firmware}; reading the plug's units again"
         state.remove("scale")
         state.remove("fallbackWarned")
-        ["power", "current", "voltage"].each { dropReadings(it) }
+        READING_KEYS.keySet().each { dropReadings(it as String) }
         ["startUpOnOff", "startUpWritable", "powerFactorSupported", "lightLevelSupported", "wifiSupported"].each { state.remove(it) }
         sendZigbee(scaleReads() + optionalReads())                   // new firmware may offer what the old one refused
         runIn(3, "wifiRead")
         runIn(8, "applyReporting")
     }
+    return true
 }
 
 /** Catchall frames: configure-reporting answers, default responses, and attribute frames Hubitat did not decode. */
@@ -2174,7 +2204,7 @@ private void parseCatchall(String cluster, Map descMap) {
     String command = (descMap.command as String)?.toUpperCase()
     switch (command) {
         case "07":   // Configure Reporting Response
-            if (data == ["00"] || data.isEmpty()) {
+            if (data == ["00"]) {
                 logDebug "reporting accepted for cluster ${cluster}"
                 return
             }
@@ -2205,9 +2235,9 @@ private void parseCatchall(String cluster, Map descMap) {
         case "0A":   // Report Attributes
             decodeAttributeRecords(data, command == "01").each { Map r ->
                 if (r.status != "00") {
-                    String key = "${cluster}/${r.attrId}".toString()
-                    if (cluster in OPTIONAL_CLUSTERS || OPTIONAL_ATTRIBUTES[key]) {
-                        if (OPTIONAL_ATTRIBUTES[key]) state[OPTIONAL_ATTRIBUTES[key] as String] = false
+                    String flag = OPTIONAL_ATTRIBUTES["${cluster}/${r.attrId}".toString()]
+                    if (cluster in OPTIONAL_CLUSTERS || flag) {
+                        if (flag) state[flag] = false
                         logInfo "the plug does not offer ${cluster}/${r.attrId} (${zclStatus(r.status as String)})"
                     } else {
                         logDebug "${cluster}/${r.attrId}: ${zclStatus(r.status as String)}"
@@ -2215,7 +2245,7 @@ private void parseCatchall(String cluster, Map descMap) {
                 } else if (r.value == null) {
                     logDebug "${cluster}/${r.attrId} has type 0x${r.encoding}, which this driver does not decode; the rest of the frame is skipped"
                 } else {
-                    handleAttribute(cluster, r.attrId as String, r.encoding as String, r.value as String)
+                    takeAttribute(cluster, r, command == "0A")
                 }
             }
             return
@@ -2245,24 +2275,21 @@ private void noteAnswer() {
         runIn(3, "resumeSetup")
     }
     if (state.settingsHeld == true) {
+        // A held protection limit needs a reading taken now: after a long silence the last ones are too old.
+        sendZigbee(zigbee.readAttribute(0x0B04, [0x0505, 0x0508, 0x050B]))
         state.remove("settingsHeld")
         scheduleSettings(30)
     }
 }
 
 /** The plug reported on its own, unlike an answer to a read: the reporting of these attributes works. */
-private void noteReport(String cluster, Map descMap) {
+private void noteReport(String cluster, String attrId) {
     Map seen = (state.reportMs ?: [:]) as Map
-    boolean stamped = false
-    ([descMap] + ((descMap.additionalAttrs ?: []) as List)).each { Map a ->
-        if (a.attrId == null) return
-        String key = "${cluster}/${(a.attrId as String).toUpperCase()}".toString()
-        Long last = seen[key] as Long
-        if (last != null && now() - last < RX_STAMP_EVERY_MS) return
-        seen[key] = now()
-        stamped = true
-    }
-    if (stamped) state.reportMs = seen
+    String key = "${cluster}/${attrId.toUpperCase()}".toString()
+    Long last = seen[key] as Long
+    if (last != null && now() - last < RX_STAMP_EVERY_MS) return
+    seen[key] = now()
+    state.reportMs = seen
 }
 
 private void scheduleHousekeeping() {
@@ -2270,17 +2297,6 @@ private void scheduleHousekeeping() {
     runEvery15Minutes("healthCheck")
     sendEvent(name: "checkInterval", value: healthTimeoutSeconds(), unit: "s")
     if (logEnable) runIn(1800, "logsOff")
-}
-
-/**
- * The settings the plug keeps running lived only under plugSettings up to 1.4.3 (the cutoff) and 1.5.0 (the auto-off
- * delay, the current and voltage limits), which Configure clears: carry each over once.
- */
-private void keepConfirmedCutoff() {
-    Map done = (state.plugSettings ?: [:]) as Map
-    CUTOFF_KEYS.each { String key, String kept ->
-        if (done[key] != null && state[kept] == null) state[kept] = done[key]
-    }
 }
 
 /** Removes what the 1PM Gen 4 driver left behind; its calibration percentages would now be wrong. */
@@ -2312,11 +2328,11 @@ private List<String> optionalReads() {
     return cmds                                                                           // Wi-Fi: wifiRead, scheduled by the caller
 }
 
-private void handlePowerOnState(String hex) {
+private boolean handlePowerOnState(String hex) {
     String v = POWER_ON_STATES[hex?.toUpperCase()]
     if (v == null) {
         logDebug "power-on state ${hex}"
-        return
+        return false
     }
     state.startUpOnOff = true
     if (device.currentValue("powerOnState") != v) logInfo "power-on state is ${v}"
@@ -2324,7 +2340,7 @@ private void handlePowerOnState(String hex) {
     Map pending = state.startUpPending as Map
     if (pending == null) {
         if (state.startUpWritable != false) comparePowerOnState(v)
-        return
+        return true
     }
     if (pending.value == v) {
         state.remove("startUpPending")
@@ -2333,34 +2349,39 @@ private void handlePowerOnState(String hex) {
     } else {
         startUpRefused("0006/4003 still reads ${v}")
     }
+    return true
+}
+
+/** An optional attribute answered. If that is new and the reporting setup has already run, it runs again. */
+private void markSupported(String flag) {
+    if (state[flag] != true && state.reportingChange != null) runIn(3, "applyReporting")
+    state[flag] = true
 }
 
 /** 0B04/0x0510 PowerFactor: int8, -100 to 100, shown as -1.00 to 1.00. */
-private void handlePowerFactor(String hex, String encoding) {
+private boolean handlePowerFactor(String hex, String encoding) {
     Long raw = decodeRaw(hex, encoding ?: "28", "int8")
-    if (raw == null || raw < -100 || raw > 100) return
-    boolean known = state.powerFactorSupported == true
-    state.powerFactorSupported = true
-    if (!known && state.reportingChange != null) runIn(3, "applyReporting")   // answered after the reporting setup ran
+    if (raw == null || raw < -100 || raw > 100) return false
+    markSupported("powerFactorSupported")
     BigDecimal pf = new BigDecimal(raw).divide(new BigDecimal(100), 2, BigDecimal.ROUND_HALF_UP)
     if (device.currentValue("powerFactor")?.toString() != pf.toString()) logInfo "power factor is ${pf}"
     sendEvent(name: "powerFactor", value: pf)
+    return true
 }
 
-private void handleLightLevel(String attr, String hex, String encoding) {
+private boolean handleLightLevel(String attr, String hex, String encoding) {
     Long raw = decodeRaw(hex, encoding, "uint24")
-    if (raw == null) return
+    if (raw == null) return false
     if (attr == "0000") {
-        boolean known = state.lightLevelSupported == true
-        state.lightLevelSupported = true
-        if (!known && state.reportingChange != null) runIn(3, "applyReporting")   // answered after the reporting setup ran
+        markSupported("lightLevelSupported")
         String v = LIGHT_LEVELS[raw as Integer]
-        if (v == null) return
+        if (v == null) return true
         if (device.currentValue("lightLevel") != v) logInfo "light level is ${v}"
         sendEvent(name: "lightLevel", value: v)
     } else {
         logInfo "light level ${attr == '0001' ? 'dark' : 'bright'} threshold: ${raw} lx"
     }
+    return true
 }
 
 private List<String> scaleReads() {
@@ -2388,32 +2409,22 @@ private Map scaleOf(String q) {
     Long m = s?.mult as Long
     Long d = s?.div as Long
     if (m != null && d != null && m > 0 && d > 0) return [mult: m, div: d, source: "plug"]
-    Map f = FALLBACK[q] as Map
-    return [mult: f.mult as Long, div: f.div as Long, source: "default"]
+    return [mult: 1L, div: (QUANTITIES[q] as Map).fallbackDiv as Long, source: "default"]
 }
 
 private void warnFallback(String q) {
     List warned = (state.fallbackWarned ?: []) as List
     if (warned.contains(q)) return
     Map d = QUANTITIES[q] as Map
-    Map f = FALLBACK[q] as Map
-    logWarn "the plug has not reported its ${d.event} units (${String.format('%04X', d.cluster)}/${String.format('%04X', d.multAttr)}, ${String.format('%04X', d.divAttr)}); using x${f.mult}/${f.div}, measured on firmware 020000FF. If ${d.event} looks 10 or 100 times off, run Configure again or set an adjustment."
+    logWarn "the plug has not reported its ${d.event} units (${String.format('%04X', d.cluster)}/${String.format('%04X', d.multAttr)}, ${String.format('%04X', d.divAttr)}); using x1/${d.fallbackDiv}, measured on firmware 020000FF. If ${d.event} looks 10 or 100 times off, run Configure again or set an adjustment."
     state.fallbackWarned = warned + [q]
 }
 
+/** The user's display adjustment: a percentage, or an offset for the frequency. Energy has none. */
 private BigDecimal adjust(String q, BigDecimal value) {
-    switch (q) {
-        case "power":     return applyPct(value, settings?.powerAdjustPct)
-        case "voltage":   return applyPct(value, settings?.voltageAdjustPct)
-        case "current":   return applyPct(value, settings?.currentAdjustPct)
-        case "frequency": return value + toDecimal(settings?.frequencyOffsetHz)
-        default:          return value
-    }
-}
-
-private static BigDecimal applyPct(BigDecimal value, def pct) {
-    BigDecimal p = toDecimal(pct)
-    return p == 0 ? value : value * (1 + p / 100)
+    if (q == "frequency") return value + toDecimal(settings?.frequencyOffsetHz)
+    BigDecimal pct = toDecimal([power: settings?.powerAdjustPct, voltage: settings?.voltageAdjustPct, current: settings?.currentAdjustPct][q])
+    return pct == 0 ? value : value * (1 + pct / 100)
 }
 
 private static BigDecimal toDecimal(def v) {
@@ -2426,8 +2437,7 @@ private static BigDecimal toDecimal(def v) {
 }
 
 private Integer reportMaxSecondsSetting() {
-    BigDecimal v = toDecimal(settings?.reportMaxSeconds)
-    if (v == 0) v = 600
+    BigDecimal v = toDecimal(settings?.reportMaxSeconds) ?: DEFAULT_REPORT_MAX
     return Math.max(60, Math.min(3600, v.intValue()))
 }
 
@@ -2440,9 +2450,13 @@ private Integer healthTimeoutSeconds() {
     return reportMaxSecondsSetting() * 3 + 60
 }
 
-/** The plug reports power at least once per longest interval; a reading older than that says nothing about now. */
-private long powerReadingFreshMs() {
-    return reportMaxSecondsSetting() * 1000L + 60000L
+/**
+ * The plug reports each quantity at least once per longest interval; a reading older than that says nothing about now.
+ * The interval in force when the reading came in caps it, so that a longer interval cannot make an old reading count again.
+ */
+private long readingFreshMs(String q) {
+    int captured = (((state.readingMax ?: [:]) as Map)[q] ?: DEFAULT_REPORT_MAX) as int
+    return Math.min(captured, reportMaxSecondsSetting()) * 1000L + 60000L
 }
 
 /** A reporting threshold in the plug's raw units: at least 1, at most what the attribute type holds. */
@@ -2490,9 +2504,7 @@ private static Long decodeRaw(String hex, String encoding, String type) {
     }
     boolean signed = enc != null ? (enc >= 0x28 && enc <= 0x2F) : type.startsWith("int")
     int bits = h.length() * 4
-    if (enc != null && enc >= 0x28 && enc <= 0x2F) bits = (enc - 0x27) * 8
-    else if (enc != null && enc >= 0x20 && enc <= 0x27) bits = (enc - 0x1F) * 8
-    if (bits < h.length() * 4) bits = h.length() * 4
+    if (enc != null && enc >= 0x20 && enc <= 0x2F) bits = Math.max(bits, zclTypeSize(enc) * 8)    // uint and int types
     long v = Long.parseLong(h, 16)
     if (signed) {
         long sign = 1L << (bits - 1)
@@ -2539,11 +2551,11 @@ private static List<Map> decodeAttributeRecords(List<String> d, boolean withStat
         if (i >= d.size()) break
         String encoding = d[i++].toUpperCase()
         int size = zclTypeSize(Integer.parseInt(encoding, 16))
-        boolean shortString = encoding == "41" || encoding == "42"          // octet and character strings, 1-byte length
-        boolean longString = encoding == "43" || encoding == "44"           // their long forms, 2-byte length
-        if ((shortString && i < d.size()) || (longString && i + 1 < d.size())) {
-            int len = shortString ? Integer.parseInt(d[i], 16) : (Integer.parseInt(d[i], 16) | (Integer.parseInt(d[i + 1], 16) << 8))
-            i += shortString ? 1 : 2
+        // Octet and character strings start with their length: 1 byte, or 2 bytes little-endian for the long forms.
+        int lengthBytes = encoding in ["41", "42"] ? 1 : (encoding in ["43", "44"] ? 2 : 0)
+        if (lengthBytes > 0 && i + lengthBytes <= d.size()) {
+            int len = Integer.parseInt(d.subList(i, i + lengthBytes).reverse().join(""), 16)
+            i += lengthBytes
             int end = Math.min(d.size(), i + len)     // Hubitat may hand over fewer bytes than declared
             out << [attrId: attrId, status: status, encoding: encoding, value: d.subList(i, end).join(""), partial: end < i + len]
             i = end
@@ -2574,19 +2586,7 @@ private static int zclTypeSize(int type) {
 }
 
 private static String zclStatus(String hex) {
-    switch (hex?.toUpperCase()) {
-        case "00": return "success"
-        case "86": return "unsupported attribute"
-        case "C3": return "unsupported cluster"
-        case "84": return "unsupported manufacturer-specific command"
-        case "8C": return "unreportable attribute"
-        case "8D": return "invalid data type"
-        case "87": return "invalid value"
-        case "88": return "read-only attribute"
-        case "81": return "unsupported command"
-        case "82": return "unsupported general command"
-        default:   return "status 0x${hex}"
-    }
+    return ZCL_STATUS[hex?.toUpperCase()] ?: "status 0x${hex}"
 }
 
 private void sendZigbee(List<String> cmds) {

@@ -1,0 +1,1471 @@
+{
+    "1.5.3 stored": {
+        "version": "1.5.3",
+        "clockMs": 1760000155000,
+        "state": {
+            "lastRxMs": 1760000155000,
+            "lastReportMs": 1760000155000,
+            "scale": {
+                "power": {
+                    "mult": 1,
+                    "div": 1
+                }
+            },
+            "lastWatts": 0.0,
+            "lastWattsMs": 1760000155000,
+            "watts": [
+                [
+                    0.0,
+                    1760000155000
+                ],
+                [
+                    0.0,
+                    1760000000000
+                ]
+            ],
+            "scaleAskedMs": 1760000010000,
+            "fallbackWarned": [
+                "voltage",
+                "current",
+                "frequency",
+                "energy"
+            ],
+            "reportingChange": {
+                "voltage": 100,
+                "current": 50,
+                "power": 5,
+                "frequency": 10,
+                "energy": 10000
+            },
+            "zclSeq": 8,
+            "wifiBusyMs": 1760000011000,
+            "rpcId": 1,
+            "plugSettings": {
+                "power_limit": 500
+            },
+            "cutoffWatts": 500
+        },
+        "settings": {
+            "reportMaxSeconds": 600,
+            "powerChangeWatts": 5,
+            "powerAdjustPct": 0,
+            "voltageAdjustPct": 0,
+            "currentAdjustPct": 0,
+            "frequencyOffsetHz": 0,
+            "powerOnState": "keep",
+            "powerLimitWatts": 1800,
+            "ledMode": "keep",
+            "ledOnColor": "keep",
+            "ledOffColor": "keep",
+            "ledNightMode": "keep",
+            "ledNightFrom": "22:00",
+            "ledNightTo": "06:00",
+            "ledNightBrightness": 10,
+            "txtEnable": true,
+            "logEnable": false
+        },
+        "jobs": {
+
+        },
+        "periodic": {
+            "healthCheck": 15
+        }
+    },
+    "1.5.3 queued": {
+        "version": "1.5.3",
+        "clockMs": 1760000155000,
+        "state": {
+            "lastRxMs": 1760000155000,
+            "lastReportMs": 1760000155000,
+            "scale": {
+                "power": {
+                    "mult": 1,
+                    "div": 1
+                }
+            },
+            "lastWatts": 0.0,
+            "lastWattsMs": 1760000155000,
+            "watts": [
+                [
+                    0.0,
+                    1760000155000
+                ],
+                [
+                    0.0,
+                    1760000000000
+                ]
+            ],
+            "scaleAskedMs": 1760000010000,
+            "fallbackWarned": [
+                "voltage",
+                "current",
+                "frequency",
+                "energy"
+            ],
+            "reportingChange": {
+                "voltage": 100,
+                "current": 50,
+                "power": 5,
+                "frequency": 10,
+                "energy": 10000
+            },
+            "wifiBusyMs": 1760000011000,
+            "rpcId": 1,
+            "plugSettings": {
+                "power_limit": 500
+            },
+            "cutoffWatts": 500
+        },
+        "settings": {
+            "reportMaxSeconds": 600,
+            "powerChangeWatts": 5,
+            "powerAdjustPct": 0,
+            "voltageAdjustPct": 0,
+            "currentAdjustPct": 0,
+            "frequencyOffsetHz": 0,
+            "powerOnState": "keep",
+            "powerLimitWatts": 1800,
+            "ledMode": "keep",
+            "ledOnColor": "keep",
+            "ledOffColor": "keep",
+            "ledNightMode": "keep",
+            "ledNightFrom": "22:00",
+            "ledNightTo": "06:00",
+            "ledNightBrightness": 10,
+            "txtEnable": true,
+            "logEnable": false
+        },
+        "jobs": {
+            "applyReporting": 2000,
+            "applyPlugSettings": 30000
+        },
+        "periodic": {
+            "healthCheck": 15
+        }
+    },
+    "1.5.3 between chunks": {
+        "version": "1.5.3",
+        "clockMs": 1760000185000,
+        "state": {
+            "lastRxMs": 1760000155000,
+            "lastReportMs": 1760000155000,
+            "scale": {
+                "power": {
+                    "mult": 1,
+                    "div": 1
+                }
+            },
+            "lastWatts": 0.0,
+            "lastWattsMs": 1760000155000,
+            "watts": [
+                [
+                    0.0,
+                    1760000155000
+                ],
+                [
+                    0.0,
+                    1760000000000
+                ]
+            ],
+            "scaleAskedMs": 1760000157000,
+            "fallbackWarned": [
+                "voltage",
+                "current",
+                "frequency",
+                "energy"
+            ],
+            "reportingChange": {
+                "voltage": 100,
+                "current": 50,
+                "power": 5,
+                "frequency": 10,
+                "energy": 10000
+            },
+            "wifiBusyMs": 1760000158000,
+            "rpcId": 2,
+            "plugSettings": {
+                "power_limit": 500
+            },
+            "cutoffWatts": 500,
+            "zclSeq": 4,
+            "rpcPending": {
+                "id": 2,
+                "polls": 0,
+                "key": "power_limit",
+                "value": 1800,
+                "reply": "",
+                "method": "Switch.SetConfig",
+                "params": {
+                    "id": 0,
+                    "config": {
+                        "power_limit": 1800
+                    }
+                },
+                "attempt": 1,
+                "chunks": [
+                    "000042287B226964223A322C226D6574686F64223A225377697463682E536574436F6E666967222C22706172",
+                    "00004228616D73223A7B226964223A302C22636F6E666967223A7B22706F7765725F6C696D6974223A313830",
+                    "00004204307D7D7D"
+                ],
+                "sent": 1,
+                "at": 1760000185000
+            }
+        },
+        "settings": {
+            "reportMaxSeconds": 600,
+            "powerChangeWatts": 5,
+            "powerAdjustPct": 0,
+            "voltageAdjustPct": 0,
+            "currentAdjustPct": 0,
+            "frequencyOffsetHz": 0,
+            "powerOnState": "keep",
+            "powerLimitWatts": 1800,
+            "ledMode": "keep",
+            "ledOnColor": "keep",
+            "ledOffColor": "keep",
+            "ledNightMode": "keep",
+            "ledNightFrom": "22:00",
+            "ledNightTo": "06:00",
+            "ledNightBrightness": 10,
+            "txtEnable": true,
+            "logEnable": false
+        },
+        "jobs": {
+            "rpcTimeout": 25000
+        },
+        "periodic": {
+            "healthCheck": 15
+        }
+    },
+    "1.5.3 awaiting the answer": {
+        "version": "1.5.3",
+        "clockMs": 1760000185000,
+        "state": {
+            "lastRxMs": 1760000155000,
+            "lastReportMs": 1760000155000,
+            "scale": {
+                "power": {
+                    "mult": 1,
+                    "div": 1
+                }
+            },
+            "lastWatts": 0.0,
+            "lastWattsMs": 1760000155000,
+            "watts": [
+                [
+                    0.0,
+                    1760000155000
+                ],
+                [
+                    0.0,
+                    1760000000000
+                ]
+            ],
+            "scaleAskedMs": 1760000157000,
+            "fallbackWarned": [
+                "voltage",
+                "current",
+                "frequency",
+                "energy"
+            ],
+            "reportingChange": {
+                "voltage": 100,
+                "current": 50,
+                "power": 5,
+                "frequency": 10,
+                "energy": 10000
+            },
+            "wifiBusyMs": 1760000158000,
+            "rpcId": 2,
+            "plugSettings": {
+                "power_limit": 500
+            },
+            "cutoffWatts": 500,
+            "zclSeq": 6,
+            "rpcPending": {
+                "id": 2,
+                "polls": 0,
+                "key": "power_limit",
+                "value": 1800,
+                "reply": "",
+                "method": "Switch.SetConfig",
+                "params": {
+                    "id": 0,
+                    "config": {
+                        "power_limit": 1800
+                    }
+                },
+                "attempt": 1,
+                "chunks": [
+                    "000042287B226964223A322C226D6574686F64223A225377697463682E536574436F6E666967222C22706172",
+                    "00004228616D73223A7B226964223A302C22636F6E666967223A7B22706F7765725F6C696D6974223A313830",
+                    "00004204307D7D7D"
+                ],
+                "sent": 4,
+                "at": 1760000185000
+            }
+        },
+        "settings": {
+            "reportMaxSeconds": 600,
+            "powerChangeWatts": 5,
+            "powerAdjustPct": 0,
+            "voltageAdjustPct": 0,
+            "currentAdjustPct": 0,
+            "frequencyOffsetHz": 0,
+            "powerOnState": "keep",
+            "powerLimitWatts": 1800,
+            "ledMode": "keep",
+            "ledOnColor": "keep",
+            "ledOffColor": "keep",
+            "ledNightMode": "keep",
+            "ledNightFrom": "22:00",
+            "ledNightTo": "06:00",
+            "ledNightBrightness": 10,
+            "txtEnable": true,
+            "logEnable": false
+        },
+        "jobs": {
+            "rpcTimeout": 25000,
+            "rpcPoll": 2000
+        },
+        "periodic": {
+            "healthCheck": 15
+        }
+    },
+    "1.5.3 given up": {
+        "version": "1.5.3",
+        "clockMs": 1760000485000,
+        "state": {
+            "lastRxMs": 1760000155000,
+            "lastReportMs": 1760000155000,
+            "scale": {
+                "power": {
+                    "mult": 1,
+                    "div": 1
+                }
+            },
+            "lastWatts": 0.0,
+            "lastWattsMs": 1760000155000,
+            "watts": [
+                [
+                    0.0,
+                    1760000155000
+                ],
+                [
+                    0.0,
+                    1760000000000
+                ]
+            ],
+            "scaleAskedMs": 1760000157000,
+            "fallbackWarned": [
+                "voltage",
+                "current",
+                "frequency",
+                "energy"
+            ],
+            "reportingChange": {
+                "voltage": 100,
+                "current": 50,
+                "power": 5,
+                "frequency": 10,
+                "energy": 10000
+            },
+            "wifiBusyMs": 1760000158000,
+            "rpcId": 2,
+            "plugSettings": {
+                "power_limit": 500
+            },
+            "cutoffWatts": 500,
+            "zclSeq": 4,
+            "settingsSkip": [
+                "power_limit"
+            ]
+        },
+        "settings": {
+            "reportMaxSeconds": 600,
+            "powerChangeWatts": 5,
+            "powerAdjustPct": 0,
+            "voltageAdjustPct": 0,
+            "currentAdjustPct": 0,
+            "frequencyOffsetHz": 0,
+            "powerOnState": "keep",
+            "powerLimitWatts": 1800,
+            "ledMode": "keep",
+            "ledOnColor": "keep",
+            "ledOffColor": "keep",
+            "ledNightMode": "keep",
+            "ledNightFrom": "22:00",
+            "ledNightTo": "06:00",
+            "ledNightBrightness": 10,
+            "txtEnable": true,
+            "logEnable": false
+        },
+        "jobs": {
+
+        },
+        "periodic": {
+            "healthCheck": 15
+        }
+    },
+    "1.7.0 mistake, queued": {
+        "version": "1.7.0",
+        "clockMs": 1760000155000,
+        "state": {
+            "lastRxMs": 1760000155000,
+            "scale": {
+                "power": {
+                    "mult": 1,
+                    "div": 1
+                }
+            },
+            "lastWatts": 0.0,
+            "lastWattsMs": 1760000155000,
+            "watts": [
+                [
+                    0.0,
+                    1760000155000
+                ],
+                [
+                    0.0,
+                    1760000000000
+                ]
+            ],
+            "scaleAskedMs": 1760000010000,
+            "fallbackWarned": [
+                "voltage",
+                "current",
+                "frequency",
+                "energy"
+            ],
+            "reportingChange": {
+                "voltage": 100,
+                "current": 50,
+                "power": 5,
+                "frequency": 10,
+                "energy": 10000
+            },
+            "zclSeq": 8,
+            "wifiBusyMs": 1760000011000,
+            "rpcId": 1,
+            "plugSettings": {
+                "power_limit": 500
+            },
+            "cutoffWatts": 500,
+            "schema": 3,
+            "wanted": {
+                "power_limit": 1800
+            },
+            "prefSeen": {
+                "power_limit": 1800
+            },
+            "settingsDueMs": 1760000185000
+        },
+        "settings": {
+            "reportMaxSeconds": 600,
+            "powerChangeWatts": 5,
+            "powerAdjustPct": 0,
+            "voltageAdjustPct": 0,
+            "currentAdjustPct": 0,
+            "frequencyOffsetHz": 0,
+            "powerOnState": "keep",
+            "powerLimitWatts": 1800,
+            "ledMode": "keep",
+            "ledOnColor": "keep",
+            "ledOffColor": "keep",
+            "ledNightMode": "keep",
+            "ledNightFrom": "22:00",
+            "ledNightTo": "06:00",
+            "ledNightBrightness": 10,
+            "txtEnable": true,
+            "logEnable": true
+        },
+        "jobs": {
+            "logsOff": 1800000,
+            "applyReporting": 2000,
+            "applyPlugSettings": 30000
+        },
+        "periodic": {
+            "healthCheck": 15
+        }
+    },
+    "1.7.0 mistake, held for a silent plug": {
+        "version": "1.7.0",
+        "clockMs": 1760011015000,
+        "state": {
+            "lastRxMs": 1760000155000,
+            "scale": {
+                "power": {
+                    "mult": 1,
+                    "div": 1
+                }
+            },
+            "lastWatts": 0.0,
+            "lastWattsMs": 1760000155000,
+            "watts": [
+                [
+                    0.0,
+                    1760000155000
+                ],
+                [
+                    0.0,
+                    1760000000000
+                ]
+            ],
+            "scaleAskedMs": 1760010965000,
+            "fallbackWarned": [
+                "voltage",
+                "current",
+                "frequency",
+                "energy"
+            ],
+            "reportingChange": {
+                "voltage": 100,
+                "current": 50,
+                "power": 5,
+                "frequency": 10,
+                "energy": 10000
+            },
+            "zclSeq": 9,
+            "wifiBusyMs": 1760000011000,
+            "rpcId": 1,
+            "plugSettings": {
+                "power_limit": 500
+            },
+            "cutoffWatts": 500,
+            "schema": 3,
+            "wanted": {
+                "power_limit": 1800
+            },
+            "prefSeen": {
+                "power_limit": 1800
+            },
+            "reportingSinceMs": 1760010965000,
+            "settingsHeld": true,
+            "healthPingMs": 1760010985000,
+            "healthPings": 1
+        },
+        "settings": {
+            "reportMaxSeconds": 600,
+            "powerChangeWatts": 5,
+            "powerAdjustPct": 0,
+            "voltageAdjustPct": 0,
+            "currentAdjustPct": 0,
+            "frequencyOffsetHz": 0,
+            "powerOnState": "keep",
+            "powerLimitWatts": 1800,
+            "ledMode": "keep",
+            "ledOnColor": "keep",
+            "ledOffColor": "keep",
+            "ledNightMode": "keep",
+            "ledNightFrom": "22:00",
+            "ledNightTo": "06:00",
+            "ledNightBrightness": 10,
+            "txtEnable": true,
+            "logEnable": true
+        },
+        "jobs": {
+            "logsOff": 1740000,
+            "healthConfirm": 30000
+        },
+        "periodic": {
+            "healthCheck": 15
+        }
+    },
+    "1.7.0 mistake, request handed over": {
+        "version": "1.7.0",
+        "clockMs": 1760000185000,
+        "state": {
+            "lastRxMs": 1760000155000,
+            "scale": {
+                "power": {
+                    "mult": 1,
+                    "div": 1
+                }
+            },
+            "lastWatts": 0.0,
+            "lastWattsMs": 1760000155000,
+            "watts": [
+                [
+                    0.0,
+                    1760000155000
+                ],
+                [
+                    0.0,
+                    1760000000000
+                ]
+            ],
+            "scaleAskedMs": 1760000157000,
+            "fallbackWarned": [
+                "voltage",
+                "current",
+                "frequency",
+                "energy"
+            ],
+            "reportingChange": {
+                "voltage": 100,
+                "current": 50,
+                "power": 5,
+                "frequency": 10,
+                "energy": 10000
+            },
+            "zclSeq": 10,
+            "wifiBusyMs": 1760000011000,
+            "rpcId": 2,
+            "plugSettings": {
+                "power_limit": 500
+            },
+            "cutoffWatts": 500,
+            "schema": 3,
+            "wanted": {
+                "power_limit": 1800
+            },
+            "prefSeen": {
+                "power_limit": 1800
+            },
+            "reportingSinceMs": 1760000157000,
+            "rpcPending": {
+                "id": 2,
+                "polls": 0,
+                "key": "power_limit",
+                "value": 1800,
+                "method": "Switch.SetConfig",
+                "params": {
+                    "id": 0,
+                    "config": {
+                        "power_limit": 1800
+                    }
+                },
+                "attempt": 2,
+                "chunks": [
+                    "000042287B226964223A322C226D6574686F64223A225377697463682E536574436F6E666967222C22706172",
+                    "00004228616D73223A7B226964223A302C22636F6E666967223A7B22706F7765725F6C696D6974223A313830",
+                    "00004204307D7D7D"
+                ],
+                "bytes": 84,
+                "sent": 0,
+                "started": false,
+                "awaiting": false,
+                "at": 1760000210000,
+                "out": 0,
+                "delivered": false,
+                "partial": false,
+                "wireId": "2"
+            },
+            "rpcBusyMs": 1760000210000
+        },
+        "settings": {
+            "reportMaxSeconds": 600,
+            "powerChangeWatts": 5,
+            "powerAdjustPct": 0,
+            "voltageAdjustPct": 0,
+            "currentAdjustPct": 0,
+            "frequencyOffsetHz": 0,
+            "powerOnState": "keep",
+            "powerLimitWatts": 1800,
+            "ledMode": "keep",
+            "ledOnColor": "keep",
+            "ledOffColor": "keep",
+            "ledNightMode": "keep",
+            "ledNightFrom": "22:00",
+            "ledNightTo": "06:00",
+            "ledNightBrightness": 10,
+            "txtEnable": true,
+            "logEnable": true
+        },
+        "jobs": {
+            "logsOff": 1770000,
+            "rpcTimeout": 25000
+        },
+        "periodic": {
+            "healthCheck": 15
+        }
+    },
+    "1.7.0 mistake, waiting for a quiet channel": {
+        "version": "1.7.0",
+        "clockMs": 1760000210000,
+        "state": {
+            "lastRxMs": 1760000155000,
+            "scale": {
+                "power": {
+                    "mult": 1,
+                    "div": 1
+                }
+            },
+            "lastWatts": 0.0,
+            "lastWattsMs": 1760000155000,
+            "watts": [
+                [
+                    0.0,
+                    1760000155000
+                ],
+                [
+                    0.0,
+                    1760000000000
+                ]
+            ],
+            "scaleAskedMs": 1760000157000,
+            "fallbackWarned": [
+                "voltage",
+                "current",
+                "frequency",
+                "energy"
+            ],
+            "reportingChange": {
+                "voltage": 100,
+                "current": 50,
+                "power": 5,
+                "frequency": 10,
+                "energy": 10000
+            },
+            "zclSeq": 10,
+            "wifiBusyMs": 1760000011000,
+            "rpcId": 2,
+            "plugSettings": {
+                "power_limit": 500
+            },
+            "cutoffWatts": 500,
+            "schema": 3,
+            "wanted": {
+                "power_limit": 1800
+            },
+            "prefSeen": {
+                "power_limit": 1800
+            },
+            "reportingSinceMs": 1760000157000,
+            "rpcPending": {
+                "id": 2,
+                "polls": 0,
+                "key": "power_limit",
+                "value": 1800,
+                "method": "Switch.SetConfig",
+                "params": {
+                    "id": 0,
+                    "config": {
+                        "power_limit": 1800
+                    }
+                },
+                "attempt": 2,
+                "chunks": [
+                    "000042287B226964223A322C226D6574686F64223A225377697463682E536574436F6E666967222C22706172",
+                    "00004228616D73223A7B226964223A302C22636F6E666967223A7B22706F7765725F6C696D6974223A313830",
+                    "00004204307D7D7D"
+                ],
+                "bytes": 84,
+                "sent": 0,
+                "started": false,
+                "awaiting": false,
+                "at": 1760000210000,
+                "out": 0,
+                "delivered": false,
+                "partial": false,
+                "wireId": "2"
+            },
+            "rpcBusyMs": 1760000210000
+        },
+        "settings": {
+            "reportMaxSeconds": 600,
+            "powerChangeWatts": 5,
+            "powerAdjustPct": 0,
+            "voltageAdjustPct": 0,
+            "currentAdjustPct": 0,
+            "frequencyOffsetHz": 0,
+            "powerOnState": "keep",
+            "powerLimitWatts": 1800,
+            "ledMode": "keep",
+            "ledOnColor": "keep",
+            "ledOffColor": "keep",
+            "ledNightMode": "keep",
+            "ledNightFrom": "22:00",
+            "ledNightTo": "06:00",
+            "ledNightBrightness": 10,
+            "txtEnable": true,
+            "logEnable": true
+        },
+        "jobs": {
+            "logsOff": 1745000,
+            "rpcStart": 10000,
+            "rpcTimeout": 35000
+        },
+        "periodic": {
+            "healthCheck": 15
+        }
+    },
+    "1.7.0 mistake, between chunks": {
+        "version": "1.7.0",
+        "clockMs": 1760000185000,
+        "state": {
+            "lastRxMs": 1760000155000,
+            "scale": {
+                "power": {
+                    "mult": 1,
+                    "div": 1
+                }
+            },
+            "lastWatts": 0.0,
+            "lastWattsMs": 1760000155000,
+            "watts": [
+                [
+                    0.0,
+                    1760000155000
+                ],
+                [
+                    0.0,
+                    1760000000000
+                ]
+            ],
+            "scaleAskedMs": 1760000157000,
+            "fallbackWarned": [
+                "voltage",
+                "current",
+                "frequency",
+                "energy"
+            ],
+            "reportingChange": {
+                "voltage": 100,
+                "current": 50,
+                "power": 5,
+                "frequency": 10,
+                "energy": 10000
+            },
+            "zclSeq": 10,
+            "wifiBusyMs": 1760000011000,
+            "rpcId": 2,
+            "plugSettings": {
+                "power_limit": 500
+            },
+            "cutoffWatts": 500,
+            "schema": 3,
+            "wanted": {
+                "power_limit": 1800
+            },
+            "prefSeen": {
+                "power_limit": 1800
+            },
+            "reportingSinceMs": 1760000157000,
+            "rpcPending": {
+                "id": 2,
+                "polls": 0,
+                "key": "power_limit",
+                "value": 1800,
+                "method": "Switch.SetConfig",
+                "params": {
+                    "id": 0,
+                    "config": {
+                        "power_limit": 1800
+                    }
+                },
+                "attempt": 1,
+                "chunks": [
+                    "000042287B226964223A322C226D6574686F64223A225377697463682E536574436F6E666967222C22706172",
+                    "00004228616D73223A7B226964223A302C22636F6E666967223A7B22706F7765725F6C696D6974223A313830",
+                    "00004204307D7D7D"
+                ],
+                "bytes": 84,
+                "sent": 1,
+                "started": true,
+                "awaiting": false,
+                "at": 1760000185000,
+                "out": 0,
+                "delivered": false,
+                "partial": false,
+                "wireId": "2"
+            }
+        },
+        "settings": {
+            "reportMaxSeconds": 600,
+            "powerChangeWatts": 5,
+            "powerAdjustPct": 0,
+            "voltageAdjustPct": 0,
+            "currentAdjustPct": 0,
+            "frequencyOffsetHz": 0,
+            "powerOnState": "keep",
+            "powerLimitWatts": 1800,
+            "ledMode": "keep",
+            "ledOnColor": "keep",
+            "ledOffColor": "keep",
+            "ledNightMode": "keep",
+            "ledNightFrom": "22:00",
+            "ledNightTo": "06:00",
+            "ledNightBrightness": 10,
+            "txtEnable": true,
+            "logEnable": true
+        },
+        "jobs": {
+            "logsOff": 1770000,
+            "rpcTimeout": 25000,
+            "rpcNext": 1000
+        },
+        "periodic": {
+            "healthCheck": 15
+        }
+    },
+    "1.7.0 mistake, awaiting the answer": {
+        "version": "1.7.0",
+        "clockMs": 1760000185000,
+        "state": {
+            "lastRxMs": 1760000155000,
+            "scale": {
+                "power": {
+                    "mult": 1,
+                    "div": 1
+                }
+            },
+            "lastWatts": 0.0,
+            "lastWattsMs": 1760000155000,
+            "watts": [
+                [
+                    0.0,
+                    1760000155000
+                ],
+                [
+                    0.0,
+                    1760000000000
+                ]
+            ],
+            "scaleAskedMs": 1760000157000,
+            "fallbackWarned": [
+                "voltage",
+                "current",
+                "frequency",
+                "energy"
+            ],
+            "reportingChange": {
+                "voltage": 100,
+                "current": 50,
+                "power": 5,
+                "frequency": 10,
+                "energy": 10000
+            },
+            "zclSeq": 13,
+            "wifiBusyMs": 1760000011000,
+            "rpcId": 2,
+            "plugSettings": {
+                "power_limit": 500
+            },
+            "cutoffWatts": 500,
+            "schema": 3,
+            "wanted": {
+                "power_limit": 1800
+            },
+            "prefSeen": {
+                "power_limit": 1800
+            },
+            "reportingSinceMs": 1760000157000,
+            "rpcPending": {
+                "id": 2,
+                "polls": 0,
+                "key": "power_limit",
+                "value": 1800,
+                "method": "Switch.SetConfig",
+                "params": {
+                    "id": 0,
+                    "config": {
+                        "power_limit": 1800
+                    }
+                },
+                "attempt": 1,
+                "chunks": [
+                    "000042287B226964223A322C226D6574686F64223A225377697463682E536574436F6E666967222C22706172",
+                    "00004228616D73223A7B226964223A302C22636F6E666967223A7B22706F7765725F6C696D6974223A313830",
+                    "00004204307D7D7D"
+                ],
+                "bytes": 84,
+                "sent": 4,
+                "started": true,
+                "awaiting": false,
+                "at": 1760000185000,
+                "out": 3,
+                "delivered": true,
+                "partial": false,
+                "wireId": "2"
+            }
+        },
+        "settings": {
+            "reportMaxSeconds": 600,
+            "powerChangeWatts": 5,
+            "powerAdjustPct": 0,
+            "voltageAdjustPct": 0,
+            "currentAdjustPct": 0,
+            "frequencyOffsetHz": 0,
+            "powerOnState": "keep",
+            "powerLimitWatts": 1800,
+            "ledMode": "keep",
+            "ledOnColor": "keep",
+            "ledOffColor": "keep",
+            "ledNightMode": "keep",
+            "ledNightFrom": "22:00",
+            "ledNightTo": "06:00",
+            "ledNightBrightness": 10,
+            "txtEnable": true,
+            "logEnable": true
+        },
+        "jobs": {
+            "logsOff": 1770000,
+            "rpcTimeout": 25000,
+            "rpcPoll": 2000
+        },
+        "periodic": {
+            "healthCheck": 15
+        }
+    },
+    "1.7.0 mistake, given up": {
+        "version": "1.7.0",
+        "clockMs": 1760000485000,
+        "state": {
+            "lastRxMs": 1760000155000,
+            "scale": {
+                "power": {
+                    "mult": 1,
+                    "div": 1
+                }
+            },
+            "lastWatts": 0.0,
+            "lastWattsMs": 1760000155000,
+            "watts": [
+                [
+                    0.0,
+                    1760000155000
+                ],
+                [
+                    0.0,
+                    1760000000000
+                ]
+            ],
+            "scaleAskedMs": 1760000157000,
+            "fallbackWarned": [
+                "voltage",
+                "current",
+                "frequency",
+                "energy"
+            ],
+            "reportingChange": {
+                "voltage": 100,
+                "current": 50,
+                "power": 5,
+                "frequency": 10,
+                "energy": 10000
+            },
+            "zclSeq": 11,
+            "wifiBusyMs": 1760000011000,
+            "rpcId": 2,
+            "plugSettings": {
+                "power_limit": 500
+            },
+            "cutoffWatts": 500,
+            "schema": 3,
+            "wanted": {
+                "power_limit": 1800
+            },
+            "prefSeen": {
+                "power_limit": 1800
+            },
+            "reportingSinceMs": 1760000157000,
+            "rpcBusyMs": 1760000245000,
+            "unsure": [
+
+            ],
+            "settingsSkip": [
+                "power_limit"
+            ]
+        },
+        "settings": {
+            "reportMaxSeconds": 600,
+            "powerChangeWatts": 5,
+            "powerAdjustPct": 0,
+            "voltageAdjustPct": 0,
+            "currentAdjustPct": 0,
+            "frequencyOffsetHz": 0,
+            "powerOnState": "keep",
+            "powerLimitWatts": 1800,
+            "ledMode": "keep",
+            "ledOnColor": "keep",
+            "ledOffColor": "keep",
+            "ledNightMode": "keep",
+            "ledNightFrom": "22:00",
+            "ledNightTo": "06:00",
+            "ledNightBrightness": 10,
+            "txtEnable": true,
+            "logEnable": true
+        },
+        "jobs": {
+            "logsOff": 1470000
+        },
+        "periodic": {
+            "healthCheck": 15
+        }
+    },
+    "1.7.0 lowered to 500 W, held": {
+        "version": "1.7.0",
+        "clockMs": 1760011015000,
+        "state": {
+            "schema": 3,
+            "lastRxMs": 1760000155000,
+            "reportMs": {
+                "0006/0000": 1760000155000,
+                "0B04/050B": 1760000155000
+            },
+            "offAtMs": 1760000000000,
+            "scale": {
+                "power": {
+                    "mult": 1,
+                    "div": 1
+                }
+            },
+            "lastWatts": 0.0,
+            "lastWattsMs": 1760000155000,
+            "watts": [
+                [
+                    0.0,
+                    1760000155000
+                ],
+                [
+                    0.0,
+                    1760000000000
+                ]
+            ],
+            "wanted": {
+                "power_limit": 500
+            },
+            "prefSeen": {
+                "power_limit": 500
+            },
+            "scaleAskedMs": 1760010965000,
+            "fallbackWarned": [
+                "voltage",
+                "current",
+                "frequency",
+                "energy"
+            ],
+            "reportingChange": {
+                "voltage": 100,
+                "current": 50,
+                "power": 5,
+                "frequency": 10,
+                "energy": 10000
+            },
+            "reportingSinceMs": 1760010965000,
+            "zclSeq": 8,
+            "rpcId": 1,
+            "unsure": [
+
+            ],
+            "tried": {
+
+            },
+            "plugSettings": {
+                "power_limit": 1800
+            },
+            "cutoffWatts": 1800,
+            "settingsHeld": true,
+            "healthPingMs": 1760010985000,
+            "healthPings": 1
+        },
+        "settings": {
+            "reportMaxSeconds": 600,
+            "powerChangeWatts": 5,
+            "powerAdjustPct": 0,
+            "voltageAdjustPct": 0,
+            "currentAdjustPct": 0,
+            "frequencyOffsetHz": 0,
+            "powerOnState": "keep",
+            "ledMode": "keep",
+            "ledOnColor": "keep",
+            "ledOffColor": "keep",
+            "ledNightMode": "keep",
+            "ledNightFrom": "22:00",
+            "ledNightTo": "06:00",
+            "ledNightBrightness": 10,
+            "txtEnable": true,
+            "logEnable": false,
+            "powerLimitWatts": 500
+        },
+        "jobs": {
+            "healthConfirm": 30000
+        },
+        "periodic": {
+            "healthCheck": 15
+        }
+    },
+    "1.7.0 first current limit, held": {
+        "version": "1.7.0",
+        "clockMs": 1760011015000,
+        "state": {
+            "schema": 3,
+            "lastRxMs": 1760000155000,
+            "reportMs": {
+                "0006/0000": 1760000155000,
+                "0B04/050B": 1760000155000
+            },
+            "offAtMs": 1760000000000,
+            "scale": {
+                "power": {
+                    "mult": 1,
+                    "div": 1
+                }
+            },
+            "lastWatts": 0.0,
+            "lastWattsMs": 1760000155000,
+            "watts": [
+                [
+                    0.0,
+                    1760000155000
+                ],
+                [
+                    0.0,
+                    1760000000000
+                ]
+            ],
+            "wanted": {
+                "power_limit": 500,
+                "current_limit": 10
+            },
+            "prefSeen": {
+                "power_limit": 500,
+                "current_limit": 10
+            },
+            "scaleAskedMs": 1760010965000,
+            "fallbackWarned": [
+                "voltage",
+                "current",
+                "frequency",
+                "energy"
+            ],
+            "reportingChange": {
+                "voltage": 100,
+                "current": 50,
+                "power": 5,
+                "frequency": 10,
+                "energy": 10000
+            },
+            "reportingSinceMs": 1760010965000,
+            "zclSeq": 8,
+            "rpcId": 1,
+            "unsure": [
+
+            ],
+            "tried": {
+
+            },
+            "plugSettings": {
+                "power_limit": 500
+            },
+            "cutoffWatts": 500,
+            "settingsHeld": true,
+            "healthPingMs": 1760010985000,
+            "healthPings": 1
+        },
+        "settings": {
+            "reportMaxSeconds": 600,
+            "powerChangeWatts": 5,
+            "powerAdjustPct": 0,
+            "voltageAdjustPct": 0,
+            "currentAdjustPct": 0,
+            "frequencyOffsetHz": 0,
+            "powerOnState": "keep",
+            "ledMode": "keep",
+            "ledOnColor": "keep",
+            "ledOffColor": "keep",
+            "ledNightMode": "keep",
+            "ledNightFrom": "22:00",
+            "ledNightTo": "06:00",
+            "ledNightBrightness": 10,
+            "txtEnable": true,
+            "logEnable": false,
+            "powerLimitWatts": 500,
+            "currentLimitAmps": 10
+        },
+        "jobs": {
+            "healthConfirm": 30000
+        },
+        "periodic": {
+            "healthCheck": 15
+        }
+    },
+    "1.7.0 LED colour, held": {
+        "version": "1.7.0",
+        "clockMs": 1760011015000,
+        "state": {
+            "schema": 3,
+            "lastRxMs": 1760000155000,
+            "reportMs": {
+                "0006/0000": 1760000155000,
+                "0B04/050B": 1760000155000
+            },
+            "offAtMs": 1760000000000,
+            "scale": {
+                "power": {
+                    "mult": 1,
+                    "div": 1
+                }
+            },
+            "lastWatts": 0.0,
+            "lastWattsMs": 1760000155000,
+            "watts": [
+                [
+                    0.0,
+                    1760000155000
+                ],
+                [
+                    0.0,
+                    1760000000000
+                ]
+            ],
+            "wanted": {
+                "power_limit": 500,
+                "led": {
+                    "mode": "off"
+                }
+            },
+            "prefSeen": {
+                "power_limit": 500,
+                "led": {
+                    "mode": "off"
+                }
+            },
+            "scaleAskedMs": 1760010965000,
+            "fallbackWarned": [
+                "voltage",
+                "current",
+                "frequency",
+                "energy"
+            ],
+            "reportingChange": {
+                "voltage": 100,
+                "current": 50,
+                "power": 5,
+                "frequency": 10,
+                "energy": 10000
+            },
+            "reportingSinceMs": 1760010965000,
+            "zclSeq": 8,
+            "rpcId": 1,
+            "unsure": [
+
+            ],
+            "tried": {
+
+            },
+            "plugSettings": {
+                "power_limit": 500
+            },
+            "cutoffWatts": 500,
+            "settingsHeld": true,
+            "healthPingMs": 1760010985000,
+            "healthPings": 1
+        },
+        "settings": {
+            "reportMaxSeconds": 600,
+            "powerChangeWatts": 5,
+            "powerAdjustPct": 0,
+            "voltageAdjustPct": 0,
+            "currentAdjustPct": 0,
+            "frequencyOffsetHz": 0,
+            "powerOnState": "keep",
+            "ledMode": "off",
+            "ledOnColor": "keep",
+            "ledOffColor": "keep",
+            "ledNightMode": "keep",
+            "ledNightFrom": "22:00",
+            "ledNightTo": "06:00",
+            "ledNightBrightness": 10,
+            "txtEnable": true,
+            "logEnable": false,
+            "powerLimitWatts": 500
+        },
+        "jobs": {
+            "healthConfirm": 30000
+        },
+        "periodic": {
+            "healthCheck": 15
+        }
+    },
+    "1.7.0 settled at 500 W": {
+        "version": "1.7.0",
+        "clockMs": 1760000155000,
+        "state": {
+            "schema": 3,
+            "lastRxMs": 1760000155000,
+            "reportMs": {
+                "0006/0000": 1760000155000,
+                "0B04/050B": 1760000155000
+            },
+            "offAtMs": 1760000000000,
+            "scale": {
+                "power": {
+                    "mult": 1,
+                    "div": 1
+                }
+            },
+            "lastWatts": 0.0,
+            "lastWattsMs": 1760000155000,
+            "watts": [
+                [
+                    0.0,
+                    1760000155000
+                ],
+                [
+                    0.0,
+                    1760000000000
+                ]
+            ],
+            "wanted": {
+                "power_limit": 500
+            },
+            "prefSeen": {
+                "power_limit": 500
+            },
+            "scaleAskedMs": 1760000010000,
+            "fallbackWarned": [
+                "voltage",
+                "current",
+                "frequency",
+                "energy"
+            ],
+            "reportingChange": {
+                "voltage": 100,
+                "current": 50,
+                "power": 5,
+                "frequency": 10,
+                "energy": 10000
+            },
+            "reportingSinceMs": 1760000010000,
+            "zclSeq": 7,
+            "rpcId": 1,
+            "unsure": [
+
+            ],
+            "tried": {
+
+            },
+            "plugSettings": {
+                "power_limit": 500
+            },
+            "cutoffWatts": 500
+        },
+        "settings": {
+            "reportMaxSeconds": 600,
+            "powerChangeWatts": 5,
+            "powerAdjustPct": 0,
+            "voltageAdjustPct": 0,
+            "currentAdjustPct": 0,
+            "frequencyOffsetHz": 0,
+            "powerOnState": "keep",
+            "ledMode": "keep",
+            "ledOnColor": "keep",
+            "ledOffColor": "keep",
+            "ledNightMode": "keep",
+            "ledNightFrom": "22:00",
+            "ledNightTo": "06:00",
+            "ledNightBrightness": 10,
+            "txtEnable": true,
+            "logEnable": false,
+            "powerLimitWatts": 500
+        },
+        "jobs": {
+
+        },
+        "periodic": {
+            "healthCheck": 15
+        }
+    }
+}

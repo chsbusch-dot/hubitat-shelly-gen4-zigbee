@@ -34,7 +34,7 @@ HPM_TAGS = ["Alarm Systems", "Appliances", "Automations & Groups", "Bathroom", "
             "Repeaters & Extenders", "Safety & Security", "Scales", "Shower", "Sleep", "Speakers", "Tasmota",
             "Temperature & Humidity", "Timers", "Tools & Utilities", "Valves", "Vehicles & Transportation",
             "Voice Assistants", "Water Heater", "Water", "Weather", "Window Coverings", "Zigbee", "ZWave"]
-USER_VISIBLE = ["README.md", "packageManifest.json", "repository.json", "NOTICE", *sorted(p.relative_to(ROOT).as_posix() for p in ROOT.glob("drivers/*.groovy"))]
+USER_VISIBLE = ["README.md", "CHANGELOG.md", "packageManifest.json", "repository.json", "NOTICE", *sorted(p.relative_to(ROOT).as_posix() for p in ROOT.glob("drivers/*.groovy"))]
 
 
 def problems() -> list[str]:
