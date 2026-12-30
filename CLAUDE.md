@@ -41,7 +41,7 @@ python3 tests/check_package.py      # manifest vs driver (version, name, namespa
 tests/groovy/run.sh                 # @Field check, then the driver vs a stubbed hub (docker, groovy:4-alpine),
                                     # then tests/groovy/hub_compile.sh (Groovy 2.4, the hub's compiler;
                                     # HUB_COMPILE=skip leaves it to the CI job hub-compile)
-python3 tests/mutation/test_runner.py   # the mutation runner itself, with a fake docker
+python3 tests/mutation/test_runner.py   # the mutation runner itself, with a fake docker and a fake groovy
 ```
 
 Nothing touches a hub or a plug.
@@ -67,6 +67,7 @@ digital/physical, fallback units, firmware re-read, identify, plug settings and 
 power factor). The unmutated `base` must pass and every mutant must fail an `expect()`. A mutant that only makes the
 driver throw counts as CRASHED, not killed, and fails the run like a survivor (exit 1): give its test an `expect()` that
 fails first. A container or compiler failure is reported apart (exit 4, `tests/mutation/judge.py`). Anchors are exact strings; re-anchor a mutant when the code under it changes.
+`MODE=direct` runs the same commands without docker, with the Groovy on PATH, for a CI job that is a container already.
 
 ## Branches and PRs
 
