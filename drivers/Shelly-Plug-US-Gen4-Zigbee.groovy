@@ -31,15 +31,20 @@
  *
  * Earlier releases: CHANGELOG.md.
  *
- * 1.7.1  2026-12-29  After an update from an old version no entered setting is sent before you change it or run
- *                    sendSettings, whatever runs first. A cutoff needs a reading of its own quantity from after
- *                    the last on command, confirmed or not. An unclear answer stays unconfirmed: a refused
- *                    repeat, a reply without restart information, a late refusal. Trips are judged by the lower
- *                    limit meanwhile. Settings saved while the plug is silent wait for it. Frames from another
- *                    endpoint, empty ones and invalid readings no longer count. Wi-Fi results report a connection
- *                    and its address, never which network it is or whether the password was right. The update
- *                    withdraws a change still waiting from an older version if it loosens a protection: enter it
- *                    again. setBluetooth switches RPC over Bluetooth, as firmware 2.0.0 and later has it
+ * 1.7.1  2026-12-29  After an update from 1.5.x or older no entered setting is sent before you change it or run
+ *                    sendSettings, whatever runs first. After an update from 1.6.0 or 1.7.0 a change that was still
+ *                    waiting goes out, unless it loosens a protection: a higher limit, measured against the lowest
+ *                    limit that may be in force, a power-on state other than off, a longer or switched-off auto-off.
+ *                    Such a change is withdrawn and named in the log. Its value stays in the preferences, and
+ *                    sendSettings sends every entered value, a withdrawn one included. A cutoff needs a reading of
+ *                    its own quantity from after the last on command, confirmed or not, and from after the update or
+ *                    a silence of the plug. An unclear answer stays unconfirmed: a refused repeat, a reply without
+ *                    restart information, a late refusal. A success known only from the length of the reply waits two
+ *                    polls for the rest of it. Trips are judged by the lower limit meanwhile. Settings saved while
+ *                    the plug is silent wait for it. Frames from another endpoint, empty ones and invalid readings no
+ *                    longer count. Wi-Fi results report a connection and its address, never which network it is or
+ *                    whether the password was right. setBluetooth switches RPC over Bluetooth, as firmware 2.0.0 and
+ *                    later has it
  */
 
 import groovy.json.JsonOutput
@@ -627,7 +632,10 @@ void applyPlugSettings() {
     Map todo = pendingPlugSettings()
     if (!todo) return
     if (!plugResponds()) {                             // no write, a protective one least of all, to a silent plug
-        if (state.settingsHeld != true) logWarn "settings are not sent while the plug does not answer; they go out once it does"
+        if (state.settingsHeld != true) {
+            logWarn "settings are not sent while the plug does not answer; they go out once it does"
+            state.remove("readingMax")                     // what it reported before the silence proves nothing afterwards
+        }
         state.settingsHeld = true
         if (device.currentValue("healthStatus") != "offline") startPings()
         return
@@ -828,6 +836,7 @@ private void noteUnsure(String key, value = null) {
  */
 private String readingBlocker(String q, Long lastMs, String what) {
     if (lastMs == null) return "the plug has not reported its ${what} yet; refresh, then run sendSettings"
+    if (((state.readingMax ?: [:]) as Map)[q] == null) return "the last ${QUANTITIES[q].event} reading predates the driver update or a silence of the plug; refresh, then run sendSettings"
     long age = now() - lastMs
     if (age > readingFreshMs(q)) return "the plug's last ${QUANTITIES[q].event} reading is ${Math.round(age / 60000.0)} min old; refresh, then run sendSettings"
     if (scaleOf(q).source != "plug") return "the plug has not reported its ${QUANTITIES[q].event} unit yet; refresh, then run sendSettings"
@@ -974,7 +983,11 @@ private void mergeConfirmedCopies() {
 // saved state does not tell such a mistake from a real edit, so a waiting change that loosens a protection has to be
 // repeated. Changes that tighten one, the LED, and settings without a confirmed value stay authorized.
 private void withdrawLoosened() {
-    Map withdrawn = ((state.wanted ?: [:]) as Map).findAll { k, v -> loosens(k as String, confirmedSetting(k as String), v) }
+    Map withdrawn = ((state.wanted ?: [:]) as Map).findAll { k, v ->
+        String key = k as String
+        // a limit that was sent and never answered may be the one in force: an increase is measured against the lowest
+        loosens(key, LIMIT_KEYS.contains(key) ? lowestLimit(key, null) : confirmedSetting(key), v)
+    }
     if (!withdrawn) return
     stopWanting(withdrawn.keySet())
     logWarn "upgrade: a waiting change that loosens a protection was withdrawn and is not sent: ${withdrawn.collect { k, v -> settingLabel(k as String, v) }.join(', ')}. Change it and save again, or run sendSettings to send all preferences"
@@ -1222,7 +1235,10 @@ private void rpcFrameRefused(String detail) {
  * the plug may run the value since then.
  */
 private void rpcRefused(String detail) {
-    if ((state.rpcPending as Map)?.earlier) rpcResult("unconfirmed", "the repeat was refused, ${detail}, but the plug may have applied the first try, whose answer is missing")
+    Map pending = state.rpcPending as Map
+    // 1.7.0 did not record whether the first try went out whole: its repeat is treated as if it had
+    boolean lostFirst = pending?.earlier || (pending != null && pending.earlier == null && pending.delivered && ((pending.attempt ?: 1) as int) > 1)
+    if (lostFirst) rpcResult("unconfirmed", "the repeat was refused, ${detail}, but the plug may have applied the first try, whose answer is missing")
     else rpcResult("refused", detail)
 }
 
@@ -1507,7 +1523,8 @@ private void judgeRpcReply() {
         boolean atOnce = text.contains('"restart_required":false') || lengthIs(head, "false", pending)
         boolean later = text.contains('"restart_required":true') || lengthIs(head, "true", pending)
         int polls = (pending.polls ?: 0) as int
-        if (atOnce == later && (pending.acceptedPoll == null || polls <= (pending.acceptedPoll as int))) {
+        boolean said = text.contains('"restart_required":')                        // told by the length alone, the rest of the reply gets its chance too
+        if ((atOnce == later || !said) && (pending.acceptedPoll == null || polls <= (pending.acceptedPoll as int))) {
             if (pending.acceptedPoll == null) {
                 pending.acceptedPoll = polls
                 state.rpcPending = pending

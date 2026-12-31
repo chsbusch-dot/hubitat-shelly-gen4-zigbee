@@ -743,12 +743,15 @@ def rpcLength = { drv, int n -> deliver(drv, [raw: "catchall", profileId: "C001"
     command: "01", direction: "01", data: ["02", "00", "00", "23", String.format("%02X", n & 0xFF), String.format("%02X", (n >> 8) & 0xFF), "00", "00"]]) }
 /**
  * A reply chunk as a poll brings it. A success cut after its opening comes with the reply length the same poll
- * reads, so it is judged at once; a test of a missing or late length uses rpcReply.
+ * reads. The rest of the reply never arrives here, so the driver settles it two polls later: the helper waits that
+ * long. A test of a missing or late length, or of a tail that does arrive, uses rpcReply.
  */
 def chunk = { drv, String text ->
     def cut = text =~ /^\{"id":(\d+),"src":"([^"]*)","r$/
-    if (cut.find() && drv.state.rpcPending?.replyLength == null) rpcLength(drv, '{"id":'.length() + cut.group(1).length() + ',"src":"'.length() + cut.group(2).length() + '","result":{"restart_required":false}}'.length())
+    boolean lengthToo = cut.find() && drv.state.rpcPending?.replyLength == null
+    if (lengthToo) rpcLength(drv, '{"id":'.length() + cut.group(1).length() + ',"src":"'.length() + cut.group(2).length() + '","result":{"restart_required":false}}'.length())
     deliver(drv, rpcReply(text, text.getBytes("UTF-8").length))
+    if (lengthToo && drv.state.rpcPending?.acceptedPoll != null) drv.advance(6_000)
 }
 
 check("recorded: plug B (fw 2.0.1) answers the extras probe: light level yes, power-on state and power factor no") {
@@ -851,6 +854,8 @@ check("plug settings: a reply that opens with \"result\" is accepted and not sen
     // what a plug returned on 2026-10-11: the opening only, then garbage (rxctl 80)
     rpcLength(d, 80)
     deliver(d, rpcReply('{"id":1,"src":"shellyplugusg4-aabbcc000001","r' + "ýý", 80))
+    expect(d.state.rpcPending != null, "a success told by the length alone waits for the rest of the reply")
+    d.advance(6_000)                                    // two polls later nothing has contradicted it
     expect(d.lastValue("lastSettingsWrite") == "power limit 1500 W: accepted", "${d.events}")
     expect(d.state.plugSettings == [power_limit: 1500] && d.state.rpcPending == null && d.dueAt.rpcTimeout == null, "${d.state} ${d.dueAt}")
     int sent = d.sentCommands().count { it.contains("0xFC01") }
@@ -4587,6 +4592,113 @@ check("upgrade: an on sent by 1.7.0 and not yet echoed makes the reading before 
     expect(d.readingBlocker("power", before, "power") == null, "control, no on since: ${d.readingBlocker('power', before, 'power')}")
     d.state.pendingSwitch = [value: "on", at: d.clockMs]
     expect(d.readingBlocker("power", before, "power")?.contains("since the plug was told to switch on"), "${d.readingBlocker('power', before, 'power')}")
+}
+
+// Review of 848d548. Schema 3 cases below are synthetic variants of existing tests.
+// The recorded upgrade_states.json file stays unchanged.
+check("review: an unanswered 500 W may be active when a queued 1800 W crosses the upgrade") {
+    List sent = []
+    def d = restore("1.7.0 lowered to 500 W, held", sent)
+    expect(d.state.cutoffWatts == 1800 && d.state.settingsHeld, "need a held change with 1800 W confirmed")
+    // The plug got all of 500 W without a readable answer. The user queued 1800 W again while offline.
+    d.state.unsure = ["power_limit"]
+    d.state.tried = [power_limit: 500]
+    d.state.wanted = [power_limit: 1800]
+    d.state.prefSeen = [power_limit: 1800]
+    d.settings.powerLimitWatts = 1800
+    knownPower(d, 0)
+    d.advance(35_000)
+    expect(!sent.contains(1800), "an increase over a possible 500 W crossed the upgrade: ${sent}")
+    d.sendSettings()
+    d.advance(5_000)
+    expect(sent.contains(1800), "an explicit request after the upgrade must still work")
+}
+
+check("review: an unchanged ON echo after migration must not revive a pre-command zero") {
+    def d = newDriver()
+    deliver(d, frame("0006", "0000", "10", "01"))
+    d.advance(1_000)
+    knownPower(d, 0)
+    d.advance(1_000)
+    d.on()
+    d.state.schema = 3
+    d.state.remove("onRequestMs")
+    d.state.remove("readingMax")
+    d.advance(1_000)
+    deliver(d, frame("0006", "0000", "10", "01"))
+    d.settings.powerLimitWatts = 500
+    saveAndApply(d)
+    expect(switchSetConfigs(d).isEmpty(), "sent on the zero from before ON: ${rpcRequests(d)}")
+}
+
+check("review: an expired 60 second sample without capture metadata stays expired after migration") {
+    def d = newDriver(reportMaxSeconds: 60)
+    deliver(d, onOffFrame())
+    knownPower(d, 0)
+    d.state.schema = 3
+    d.state.remove("readingMax")
+    d.advance(160_000)
+    d.settings.reportMaxSeconds = 3600
+    d.settings.powerLimitWatts = 1000
+    saveAndApply(d)
+    expect(switchSetConfigs(d).isEmpty(), "an inherited 190 second old sample was used: ${rpcRequests(d)}")
+}
+
+check("review: a switch report alone cannot release a held cutoff using a pre-outage zero") {
+    def d = newDriver(reportMaxSeconds: 600)
+    deliver(d, frame("0006", "0000", "10", "01"))
+    d.advance(1_000)
+    knownPower(d, 0)
+    d.configure()
+    d.advance(189_000)
+    expect(d.lastValue("healthStatus") == "offline", "setup did not reach offline")
+    d.settings.powerLimitWatts = 500
+    saveAndApply(d)
+    expect(d.state.settingsHeld == true, "setup did not hold the cutoff")
+    deliver(d, frame("0006", "0000", "10", "01"))
+    d.advance(35_000)  // All requests for new measurements went unanswered.
+    expect(switchSetConfigs(d).isEmpty(), "pre-outage zero released the cutoff: ${rpcRequests(d)}")
+    knownPower(d, 0)
+    d.sendSettings()
+    d.advance(5_000)
+    expect(switchSetConfigs(d).size() == 1, "a new zero should permit an explicit retry")
+}
+
+check("review: restart conflict stays unconfirmed when the opening arrives before the tail") {
+    def d = savedLimit()
+    ackAll(d)
+    d.advance(2_000)
+    String reply = bleOpening + 'esult":{"restart_required":true}}'
+    expect(reply.length() == 79 && bleOpening.length() == 46, "reply geometry changed")
+    rpcLength(d, 80)  // Length of the other possible answer, restart_required false.
+    deliver(d, rpcReply(bleOpening, bleOpening.length()))
+    String tail = reply.substring(50)
+    deliver(d, rpcReply(tail, tail.length()))
+    d.advance(6_000)
+    expect(d.lastValue("lastSettingsWrite")?.startsWith("power limit 500 W: unconfirmed"),
+           "accepted before seeing the contrary tail: ${d.lastValue('lastSettingsWrite')}")
+    expect(d.state.plugSettings?.power_limit != 500, "restart conflict became a confirmed cutoff")
+}
+
+check("review: a schema 3 retry refused after upgrade cannot settle the missing first reply") {
+    def d = savedLimit()
+    d.state.plugSettings = [power_limit: 1500]
+    ackAll(d)
+    d.advance(26_000)
+    expect(d.state.rpcPending?.attempt == 2 && d.state.rpcPending?.awaiting && d.state.rpcPending?.delivered,
+           "need a delivered first attempt with retry awaiting acknowledgement")
+    d.state.schema = 3
+    d.state.cutoffWatts = 1500
+    d.state.unsure = []
+    d.state.tried = [:]
+    d.state.remove("readingMax")
+    d.state.rpcPending.remove("earlier")
+    deliver(d, rpcWriteAck + [data: ["87", "01", "00"]])
+    expect(d.lastValue("lastSettingsWrite")?.contains("unconfirmed"), "lost reply classified as ${d.lastValue('lastSettingsWrite')}")
+    knownPower(d, 0)
+    d.settings.powerLimitWatts = 1500
+    saveAndApply(d)
+    expect(d.state.rpcPending?.value == 1500, "must be possible to restore the old cutoff")
 }
 
 // --------------------------------------------------------------------------- summary

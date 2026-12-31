@@ -282,7 +282,7 @@ Each write ends in one of these, shown in `lastSettingsWrite`:
 | Outcome | What it means |
 |---|---|
 | accepted | The plug took the setting. |
-| accepted, restart required | The plug took it and applies it after a restart. The driver never restarts the plug. |
+| restart required | The plug stored the setting and applies it after a restart. The driver never restarts the plug, so unplug it when convenient. Until then the driver does not count the setting as set. |
 | refused | The plug said no. |
 | unconfirmed | Everything was sent and no readable answer came back, or a repeat was refused after the first answer was lost. The plug may have the setting. |
 | partially sent | The plug got part of the request, which it should not act on. |
@@ -290,7 +290,9 @@ Each write ends in one of these, shown in `lastSettingsWrite`:
 
 Hubitat cuts the plug's replies short, so an unconfirmed write is not rare. The driver does not count it as
 set. A save without a change does not send a failed setting again. Run **sendSettings** for that. While a
-cutoff is unconfirmed, the driver judges trips by the lower of the old and the new limit.
+cutoff is unconfirmed, the driver judges trips by the lower of the old and the new limit. When only the
+length of a reply shows a success, the driver reports it about 6 seconds later, in case the rest of the
+reply says otherwise.
 
 If the plug has never answered, or is offline, when you save, the settings wait and go out once it answers.
 
@@ -298,12 +300,25 @@ A power, current or voltage cutoff goes out only when the plug would not trip on
 needs a reading in the unit the plug itself reported, from the current reporting period and taken since the
 last switch-on, also when that switch-on was not confirmed. A current limit needs a current reading and a
 voltage limit a voltage reading. It holds the write back when the load is at 90% of the new limit or more, or the mains
-within 5% of it. The check runs again before every part of the write.
+within 5% of it. The check runs again before every part of the write. A reading from before a driver update
+or from before a silence of the plug does not count. If a cutoff shows not sent for that reason, run
+**Refresh**, then **sendSettings**.
 
-**After an update from an older version** the driver keeps every value you had entered and sends none of
+**After an update from 1.5.x or older** the driver keeps every value you had entered and sends none of
 them, whether the first thing after the update is a save, a Refresh, a Configure or a report from the plug.
 One warning names those the plug never confirmed. Change one and save, or run **sendSettings** to send them
 all.
+
+**After an update from 1.6.0 or 1.7.0** a change that was still waiting to be sent is treated by its
+direction. These still go out: a lower power, current or voltage limit, a first limit where the plug had
+confirmed none, power-on state off, a first or shorter auto-off, and LED settings. A cutoff among them waits
+for a fresh reading, as described above. A change that loosens a protection is withdrawn, and one warning
+names it: a higher limit, a power-on state other than off, a longer auto-off or auto-off switched off. The
+driver measures a higher limit against the lowest limit that may be in force. That includes one it sent and
+the plug never answered.
+
+A withdrawn value stays in the preferences. To send that value alone, change it and save. **sendSettings**
+sends every entered value, a withdrawn one included, so check the preferences before you run it.
 
 **After a factory reset** the plug has lost your settings while Hubitat still shows them. Run
 **sendSettings**. It sends every entered value. Switch a heavy load off first, so that the load checks let
