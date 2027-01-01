@@ -160,6 +160,18 @@ keep("1.7.0 lowered to 500 W, held", genuine(1800, [powerLimitWatts: 500]))
 keep("1.7.0 first current limit, held", genuine(500, [currentLimitAmps: 10]))
 keep("1.7.0 LED colour, held", genuine(500, [ledMode: "off"]))
 keep("1.7.0 settled at 500 W", confirmed(v170, 500))
+// The plug is marked offline first, then 1800 W is saved over the confirmed 500 W: the write is held, nothing is sent.
+d = confirmed(v170, 500)
+d.clockMs += 3 * 3_600_000L
+d.healthCheck(); d.persistState()
+d.advance(300_000)
+assert d.device.currentValue("healthStatus") == "offline": "${d.logLines}"
+int written = d.zigbee.writes.size()
+save(d, [powerLimitWatts: 1800])
+d.advance(60_000)
+assert d.device.currentValue("healthStatus") == "offline" && d.zigbee.writes.size() == written && d.state.rpcPending == null: "${d.state}"
+assert d.state.settingsHeld && d.state.wanted?.power_limit == 1800 && d.state.cutoffWatts == 500: "${d.state}"
+keep("1.7.0 raised to 1800 W while offline, held", d)
 
 new File(args[2]).text = JsonOutput.prettyPrint(JsonOutput.toJson(out)).replaceAll(/(?m)[ \t]+$/, "") + "\n"
 out.each { k, v -> println "${k}: wanted=${v.state.wanted} cutoff=${v.state.cutoffWatts} skip=${v.state.settingsSkip} rpc=${v.state.rpcPending?.with { [value: it.value, sent: it.sent, of: it.chunks.size(), started: it.started] }} jobs=${v.jobs.keySet()}" }

@@ -3,7 +3,7 @@
     "author": "Chris Busch",
     "version": "1.7.1",
     "minimumHEVersion": "2.3.0",
-    "dateReleased": "2026-12-29",
+    "dateReleased": "2027-01-01",
     "documentationLink": "https://github.com/chsbusch-dot/hubitat-shelly-gen4-zigbee/blob/main/README.md",
     "communityLink": "https://community.hubitat.com/t/release-shelly-plug-us-gen4-zigbee-driver-plug-reported-units-no-relay-toggle-on-configure/166960",
     "licenseFile": "https://raw.githubusercontent.com/chsbusch-dot/hubitat-shelly-gen4-zigbee/main/LICENSE",

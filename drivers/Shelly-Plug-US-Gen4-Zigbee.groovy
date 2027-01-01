@@ -31,7 +31,7 @@
  *
  * Earlier releases: CHANGELOG.md.
  *
- * 1.7.1  2026-12-29  After an update from 1.5.x or older no entered setting is sent before you change it or run
+ * 1.7.1  2027-01-01  After an update from 1.5.x or older no entered setting is sent before you change it or run
  *                    sendSettings, whatever runs first. After an update from 1.6.0 or 1.7.0 a change that was still
  *                    waiting goes out, unless it loosens a protection: a higher limit, measured against the lowest
  *                    limit that may be in force, a power-on state other than off, a longer or switched-off auto-off.
@@ -1524,7 +1524,7 @@ private void judgeRpcReply() {
         boolean later = text.contains('"restart_required":true') || lengthIs(head, "true", pending)
         int polls = (pending.polls ?: 0) as int
         boolean said = text.contains('"restart_required":')                        // told by the length alone, the rest of the reply gets its chance too
-        if ((atOnce == later || !said) && (pending.acceptedPoll == null || polls <= (pending.acceptedPoll as int))) {
+        if ((atOnce == later || !said) && (pending.acceptedPoll == null || (pending.acceptedPoll as int) >= 0 && polls <= (pending.acceptedPoll as int) + 1)) {
             if (pending.acceptedPoll == null) {
                 pending.acceptedPoll = polls
                 state.rpcPending = pending
@@ -2284,6 +2284,7 @@ private void noteAnswer() {
     boolean awaited = state.awaitingAnswer == true || (asked != null && (last == null || last < asked))
     state.remove("awaitingAnswer")
     if (awaited || last == null || now() - last >= RX_STAMP_EVERY_MS) state.lastRxMs = now()
+    if (device.currentValue("healthStatus") == "offline") state.remove("readingMax")   // readings from before the outage prove nothing now
     if (device.currentValue("healthStatus") != "online") {
         sendEvent(name: "healthStatus", value: "online", descriptionText: "${device.displayName} is online")
     }

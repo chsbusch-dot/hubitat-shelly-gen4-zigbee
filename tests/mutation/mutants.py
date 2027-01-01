@@ -534,7 +534,7 @@ MUTANTS = {
             'pending.started || !mayGoOn(pending)) return',
             'pending.started) return'),
     "M186": ('a success is judged before the part that says restart required had its poll',
-            '(pending.acceptedPoll == null || polls <= (pending.acceptedPoll as int))) {',
+            '(pending.acceptedPoll == null || (pending.acceptedPoll as int) >= 0 && polls <= (pending.acceptedPoll as int) + 1)) {',
             'false) {'),
     "M187": ('an accepted reply without a restart field is polled until the last poll',
             'if (pending.acceptedPoll != null && polls > (pending.acceptedPoll as int) + 1) {',
@@ -756,6 +756,12 @@ MUTANTS = {
     "M259": ('rpcTimeout runs on an old state without migrating it first',
              '\nvoid rpcTimeout() {\n    migrateState()\n',
              '\nvoid rpcTimeout() {\n'),
+    "M267": ('a plug that comes back before the settings job ran keeps its readings from before the outage',
+             'if (device.currentValue("healthStatus") == "offline") state.remove("readingMax")',
+             ''),
+    "M268": ('a second length answer settles a success before the rest of the reply had its poll',
+             'polls <= (pending.acceptedPoll as int) + 1)) {',
+             'polls <= (pending.acceptedPoll as int))) {'),
 }
 
 

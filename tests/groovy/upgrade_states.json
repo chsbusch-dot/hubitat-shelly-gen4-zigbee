@@ -1467,5 +1467,98 @@
         "periodic": {
             "healthCheck": 15
         }
+    },
+    "1.7.0 raised to 1800 W while offline, held": {
+        "version": "1.7.0",
+        "clockMs": 1760011315000,
+        "state": {
+            "schema": 3,
+            "lastRxMs": 1760000155000,
+            "reportMs": {
+                "0006/0000": 1760000155000,
+                "0B04/050B": 1760000155000
+            },
+            "offAtMs": 1760000000000,
+            "scale": {
+                "power": {
+                    "mult": 1,
+                    "div": 1
+                }
+            },
+            "lastWatts": 0.0,
+            "lastWattsMs": 1760000155000,
+            "watts": [
+                [
+                    0.0,
+                    1760000155000
+                ],
+                [
+                    0.0,
+                    1760000000000
+                ]
+            ],
+            "wanted": {
+                "power_limit": 1800
+            },
+            "prefSeen": {
+                "power_limit": 1800
+            },
+            "scaleAskedMs": 1760011257000,
+            "fallbackWarned": [
+                "voltage",
+                "current",
+                "frequency",
+                "energy"
+            ],
+            "reportingChange": {
+                "voltage": 100,
+                "current": 50,
+                "power": 5,
+                "frequency": 10,
+                "energy": 10000
+            },
+            "reportingSinceMs": 1760000010000,
+            "zclSeq": 7,
+            "rpcId": 1,
+            "unsure": [
+
+            ],
+            "tried": {
+
+            },
+            "plugSettings": {
+                "power_limit": 500
+            },
+            "cutoffWatts": 500,
+            "setupMissed": true,
+            "healthPingMs": 1760011265000,
+            "healthPings": 1,
+            "settingsHeld": true
+        },
+        "settings": {
+            "reportMaxSeconds": 600,
+            "powerChangeWatts": 5,
+            "powerAdjustPct": 0,
+            "voltageAdjustPct": 0,
+            "currentAdjustPct": 0,
+            "frequencyOffsetHz": 0,
+            "powerOnState": "keep",
+            "ledMode": "keep",
+            "ledOnColor": "keep",
+            "ledOffColor": "keep",
+            "ledNightMode": "keep",
+            "ledNightFrom": "22:00",
+            "ledNightTo": "06:00",
+            "ledNightBrightness": 10,
+            "txtEnable": true,
+            "logEnable": false,
+            "powerLimitWatts": 1800
+        },
+        "jobs": {
+            "healthConfirm": 10000
+        },
+        "periodic": {
+            "healthCheck": 15
+        }
     }
 }

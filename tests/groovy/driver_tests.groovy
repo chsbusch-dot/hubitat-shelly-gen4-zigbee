@@ -4493,6 +4493,60 @@ NOT_AUTHORIZED.each { String name ->
         expect(limits.contains(1800), "sendSettings sends the stored 1800 W: ${limits}")
     }
 }
+check("upgrade from 1.7.0: 1800 W saved while the plug was offline is withdrawn when it comes back") {
+    String name = "1.7.0 raised to 1800 W while offline, held"
+    def offline = { List limits ->
+        def d = restore(name, limits)
+        d.device.current.healthStatus = "offline"                     // the hub keeps the attribute; the recording does not
+        expect(d.state.settingsHeld == true && (d.state.wanted.power_limit as int) == 1800, "1.7.0 held the 1800 W: ${d.state}")
+        expect((d.state.cutoffWatts as int) == 500, "over the confirmed 500 W: ${d.state.cutoffWatts}")
+        d
+    }
+    // The order an owner would see: the plug answers, a Save changes only logging, then Refresh and Configure.
+    List limits = []
+    def d = offline(limits)
+    deliver(d, frame("0006", "0000", "10", "00"))
+    expect(d.lastValue("healthStatus") == "online", "the plug is back")
+    knownPower(d, 0)
+    d.advance(60_000)
+    d.settings.txtEnable = !d.settings.txtEnable
+    saveAndApply(d)
+    d.refresh(); d.advance(60_000)
+    d.configure(); d.advance(60_000)
+    plugAnswers(d)
+    expect(limits.isEmpty(), "no power limit is sent: ${limits}")
+    expect(d.zigbee.switchCommands.isEmpty(), "no relay command: ${d.zigbee.switchCommands}")
+    def said = d.logsMatching("upgrade:")
+    expect(said.size() == 1 && said[0].toString().contains("withdrawn") && said[0].toString().contains("1800 W"), "the log names it once: ${said}")
+    expect((d.state.plugSettings.power_limit as int) == 500, "the confirmed limit stays: ${d.state.plugSettings}")
+    expect((d.settings.powerLimitWatts as int) == 1800, "the preference keeps what was entered: ${d.settings.powerLimitWatts}")
+    def accepts = {                                                   // the plug answers the request that is out with a success
+        d.advance(2_000)
+        String reply = '{"id":' + d.state.rpcPending.id + ',"src":"shellyplugusg4-aabbcc000001","result":{"restart_required":false}}'
+        rpcLength(d, reply.length())
+        deliver(d, rpcReply(reply, reply.length()))
+        d.advance(10_000)
+    }
+    d.settings.powerLimitWatts = 1200
+    saveAndApply(d)
+    expect(limits.unique(false) == [1200], "a later edit is sent, and only that: ${limits}")
+    accepts()
+    expect(rpcRequests(d).count { it } == 1 && limits.unique(false) == [1200] && (d.state.plugSettings.power_limit as int) == 1200, "and confirmed: ${limits} ${d.state.plugSettings}")
+    d.settings.powerLimitWatts = 1800
+    d.sendSettings()
+    accepts()
+    expect(rpcRequests(d).count { it } == 2 && limits.unique(false) == [1200, 1800] && (d.state.plugSettings.power_limit as int) == 1800, "sendSettings sends what is entered: ${limits} ${d.state.plugSettings}")
+    // And whatever runs first after the update.
+    entryPoints(name).each { String entry, Closure run ->
+        List sent = []
+        def n = offline(sent)
+        run(n)
+        plugAnswers(n)
+        expect(sent.isEmpty(), "${entry} first: sent ${sent}")
+        expect(n.zigbee.switchCommands.isEmpty(), "${entry} first: relay ${n.zigbee.switchCommands}")
+        expect(n.logsMatching("upgrade:").size() == 1, "${entry} first: ${n.logsMatching('upgrade:')}")
+    }
+}
 check("upgrade from 1.7.0: a lower limit that waited for the load is still sent") {
     entryPoints("1.7.0 lowered to 500 W, held").each { String entry, Closure run ->
         List limits = []
@@ -4677,6 +4731,49 @@ check("review: restart conflict stays unconfirmed when the opening arrives befor
     d.advance(6_000)
     expect(d.lastValue("lastSettingsWrite")?.startsWith("power limit 500 W: unconfirmed"),
            "accepted before seeing the contrary tail: ${d.lastValue('lastSettingsWrite')}")
+    expect(d.state.plugSettings?.power_limit != 500, "restart conflict became a confirmed cutoff")
+}
+
+check("timing: reconnect before the settings job must invalidate a pre-outage zero") {
+    def d = newDriver(reportMaxSeconds: 600)
+    deliver(d, frame("0006", "0000", "10", "01"))
+    d.advance(1_000)
+    knownPower(d, 0)
+    d.configure()
+    d.advance(189_000)
+    expect(d.lastValue("healthStatus") == "offline", "setup did not reach offline")
+    d.settings.powerLimitWatts = 500
+    d.updated()
+    d.advance(5_000)   // Restore connectivity well before the 30 second settings job.
+    expect(d.lastValue("healthStatus") == "offline", "setup lost offline status too early")
+    deliver(d, frame("0006", "0000", "10", "01"))
+    expect(d.lastValue("healthStatus") == "online", "the switch report must restore connectivity")
+    d.advance(35_000)  // No new power report has arrived.
+    expect(switchSetConfigs(d).isEmpty(), "pre-outage zero released the cutoff: ${rpcRequests(d)}")
+    knownPower(d, 0)
+    d.sendSettings()
+    d.advance(5_000)
+    expect(switchSetConfigs(d).size() == 1, "a new zero should permit an explicit retry")
+}
+
+check("timing: a second length response cannot outrun the restart flag in the same poll") {
+    def d = savedLimit()
+    ackAll(d)
+    d.advance(2_000)
+    String reply = bleOpening + 'esult":{"restart_required":true}}'
+    expect(reply.length() == 79 && bleOpening.length() == 46, "reply geometry changed")
+    rpcLength(d, 80)  // Length of the other possible answer, restart_required false.
+    deliver(d, rpcReply(bleOpening, bleOpening.length()))
+    expect(d.state.rpcPending?.polls == 1, "the opening must arrive in the first poll")
+    d.advance(2_000)
+    expect(d.state.rpcPending?.polls == 2, "expected a second poll")
+    rpcLength(d, 80)  // RxCtl can answer before the data that follows it.
+    d.advance(300)
+    String tail = reply.substring(50)
+    deliver(d, rpcReply(tail, tail.length()))
+    d.advance(6_000)
+    expect(d.lastValue("lastSettingsWrite")?.startsWith("power limit 500 W: unconfirmed"),
+           "second length answered before the contrary tail: ${d.lastValue('lastSettingsWrite')}")
     expect(d.state.plugSettings?.power_limit != 500, "restart conflict became a confirmed cutoff")
 }
 
