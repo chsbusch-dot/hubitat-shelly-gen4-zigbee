@@ -4756,6 +4756,25 @@ check("timing: reconnect before the settings job must invalidate a pre-outage ze
     expect(switchSetConfigs(d).size() == 1, "a new zero should permit an explicit retry")
 }
 
+check("timing: a hold before the offline verdict must invalidate the earlier zero") {
+    def d = newDriver(reportMaxSeconds: 600)
+    deliver(d, frame("0006", "0000", "10", "01"))
+    d.advance(1_000)
+    knownPower(d, 0)
+    d.configure()                     // not answered
+    d.settings.powerLimitWatts = 500
+    saveAndApply(d)
+    expect(d.state.settingsHeld == true, "setup did not hold the cutoff")
+    expect(d.lastValue("healthStatus") != "offline", "the hold must come before the offline verdict")
+    deliver(d, frame("0006", "0000", "10", "01"))
+    d.advance(35_000)                 // no new power report has arrived
+    expect(switchSetConfigs(d).isEmpty(), "a zero from before the silence released the cutoff: ${rpcRequests(d)}")
+    knownPower(d, 0)
+    d.sendSettings()
+    d.advance(5_000)
+    expect(switchSetConfigs(d).size() == 1, "a new zero should permit an explicit retry")
+}
+
 check("timing: a second length response cannot outrun the restart flag in the same poll") {
     def d = savedLimit()
     ackAll(d)
