@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Checks of the mutation runner itself: run.sh with a fake docker, so no container and no Groovy.
+"""Checks of the mutation runner itself: run.sh with a fake docker or a fake groovy, so no container and no Groovy.
 
     python3 tests/mutation/test_runner.py
 
-The fake docker answers per mutant with a given exit code and output. The runner used to call a mutant
+The fakes answer per mutant with a given exit code and output, and every check runs in both modes. The runner used to call a mutant
 killed whenever the exit code was neither 0 nor 3, so a container that never started (125) or a script that
 did not compile (1, no summary) counted as proof. Later a check that only threw a NullPointerException did.
 """
@@ -30,6 +30,27 @@ sys.stdout.write(text)
 sys.exit(code)
 """
 
+# MODE=direct. The mutant is the current folder. Exit 3 in the plan means that the stubs do not compile, 124 that
+# the suite never ends. Each call leaves a line in $FAKE_CALLS.
+FAKE_GROOVY = """#!/usr/bin/env python3
+import json, os, pathlib, sys, time
+tool, here = pathlib.Path(sys.argv[0]).name, pathlib.Path.cwd()
+classes = sys.argv[sys.argv.index("-d" if tool == "groovyc" else "-cp") + 1]
+with open(os.environ["FAKE_CALLS"], "a") as calls:
+    calls.write(json.dumps({"tool": tool, "mutant": here.name, "classes": classes, "tmp": os.environ["TMPDIR"],
+                            "java": os.environ["JAVA_OPTS"], "tz": os.environ["TZ"],
+                            "found": sorted(os.listdir(classes))}) + "\\n")
+code, text = json.load(open(os.environ["FAKE_PLAN"]))[here.name]
+if tool == "groovyc":
+    pathlib.Path(classes, here.name + ".class").touch()
+    if code != 3:
+        sys.exit(0)
+if code == 124:
+    time.sleep(60)
+sys.stdout.write(text)
+sys.exit(code)
+"""
+
 
 def failure(check: str, thrown: str = "BehaviourFailure", message: str = "expected something else") -> str:
     """One failed check as tests/groovy/CheckHarness.groovy prints it."""
@@ -50,6 +71,9 @@ NPE = failure("a behaviour", "java.lang.NullPointerException", "Cannot get prope
 
 
 class Runner(unittest.TestCase):
+    MODE = "docker"
+    FAKES = {"docker": FAKE}
+
     def setUp(self):
         self.tmp = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp)
@@ -57,10 +81,11 @@ class Runner(unittest.TestCase):
         self.repo = self.tmp / "repo"
         shutil.copytree(ROOT / "drivers", self.repo / "drivers")
         shutil.copytree(ROOT / "tests", self.repo / "tests", ignore=shutil.ignore_patterns("out", "__pycache__"))
-        docker = self.tmp / "bin/docker"
-        docker.parent.mkdir()
-        docker.write_text(FAKE)
-        docker.chmod(0o755)
+        (self.tmp / "bin").mkdir()
+        for name, text in self.FAKES.items():
+            tool = self.tmp / "bin" / name
+            tool.write_text(text)
+            tool.chmod(0o755)
         self.ids = self.buildable()
 
     def buildable(self) -> list[str]:
@@ -68,10 +93,11 @@ class Runner(unittest.TestCase):
         text = (ROOT / mutants.DRIVER).read_text()
         return [n for n, (_, anchor, _r) in mutants.MUTANTS.items() if text.count(anchor) == 1][:2]
 
-    def run_with(self, *results, args=None, base=PASS):
+    def run_with(self, *results, args=None, base=PASS, **extra):
         plan = {"base": base, **dict(zip(self.ids, results))}
         (self.tmp / "plan.json").write_text(json.dumps(plan))
-        env = {**os.environ, "PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}", "FAKE_PLAN": str(self.tmp / "plan.json")}
+        env = {**os.environ, "PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}", "MODE": self.MODE,
+               "FAKE_PLAN": str(self.tmp / "plan.json"), "FAKE_CALLS": str(self.tmp / "calls"), **extra}
         done = subprocess.run(["bash", str(self.repo / "tests/mutation/run.sh"),
                                *(self.ids[:len(results)] if args is None else args)],
                               env=env, capture_output=True, text=True)
@@ -190,6 +216,55 @@ class Runner(unittest.TestCase):
 
     def test_relay_in_configure_is_still_a_mutant(self):
         self.assertIn("configure cycles the relay", mutants.MUTANTS["M03"][0])
+
+    def test_missing_tools_and_unknown_modes_stop_the_run(self):
+        empty = self.tmp / "empty"
+        empty.mkdir()
+        for tool in ("bash", "dirname"):
+            (empty / tool).symlink_to(shutil.which(tool))
+        code, out = self.run_with(KILL, PATH=str(empty))
+        self.assertEqual(code, 2, out)
+        self.assertIn(f"{next(iter(self.FAKES))} is required", out)
+        code, out = self.run_with(KILL, MODE="dockr")
+        self.assertEqual(code, 2, out)
+        self.assertFalse((self.repo / "tests/mutation/out").exists())
+
+
+@unittest.skipUnless(shutil.which("timeout"), "MODE=direct needs the timeout command")
+class DirectRunner(Runner):
+    """Every check above again without docker, and what the container gave each mutant."""
+    MODE = "direct"
+    # A docker that is called anyway answers like a container that did not start.
+    FAKES = {"groovy": FAKE_GROOVY, "groovyc": FAKE_GROOVY, "docker": "#!/bin/sh\nexit 125\n"}
+
+    def calls(self) -> list[dict]:
+        return [json.loads(line) for line in (self.tmp / "calls").read_text().splitlines()]
+
+    def test_every_mutant_has_its_own_folders(self):
+        code, out = self.run_with(KILL, KILL, PAR="3", JAVA_OPTS="-Xmx300m")
+        self.assertEqual(code, 0, out)
+        names, calls = ["base", *self.ids], self.calls()
+        self.assertEqual(sorted((c["mutant"], c["tool"]) for c in calls),
+                         sorted((n, t) for n in names for t in ("groovy", "groovyc")))
+        self.assertEqual(len({c["classes"] for c in calls}), 3)
+        self.assertEqual(len({c["tmp"] for c in calls}), 3)
+        for call in calls:
+            # The suite sees the classes of its own mutant, and the compiler starts with an empty folder.
+            self.assertEqual(call["found"], [] if call["tool"] == "groovyc" else [call["mutant"] + ".class"])
+            self.assertEqual(call["java"], f"-Xmx300m -Djava.io.tmpdir={call['tmp']}")
+            self.assertEqual(call["tz"], "UTC")
+            self.assertFalse(os.path.exists(call["tmp"]), "left behind")
+
+    def test_a_mutant_that_never_ends_is_stopped_and_is_not_a_kill(self):
+        code, out = self.run_with(KILL, (124, ""), LIMIT="2")
+        self.assertEqual(code, 4, out)
+        self.assertIn("exit 124", out)
+        self.assertIn(f"prove nothing: {self.ids[1]}", out)
+
+    def test_no_temp_folder_is_not_a_kill(self):
+        code, out = self.run_with(KILL, TMPDIR=str(self.tmp / "missing"))
+        self.assertEqual(code, 4, out)
+        self.assertFalse((self.tmp / "calls").exists())
 
 
 if __name__ == "__main__":
