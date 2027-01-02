@@ -17,6 +17,7 @@ which Claude Code loads next to this file. Nothing in this repo needs a hub or a
 | `packageManifest.json` | HPM manifest; version must equal the driver's `driverVersion()` | n/a |
 | `repository.json` | HPM listing (author, one package pointing at the manifest, category, tags); registered in HubitatCommunity/hubitat-packagerepositories | n/a |
 | `README.md` | Public documentation (user-visible: no em or en dashes) | n/a |
+| `CHANGELOG.md` | Release notes of every version, newest first (user-visible: no em or en dashes). The driver header keeps only the current entry | n/a |
 | `reference/shelly-1pm-gen4-v1.2.1-additionalAttrs.groovy` | Upstream joaomf/kkossev driver v1.2.1 with the 2026-10-11 additionalAttrs patch (named in its header). Reference only | no |
 | `tests/` | Package check, @Field check, Groovy execution tests, Groovy 2.4 compile, mutation check | n/a |
 
@@ -51,6 +52,11 @@ the descMap a test registered (`deliver(drv, frame(...))` in `driver_tests.groov
 runs against a recorder, so capabilities, fingerprint and preference defaults are asserted too. Hub
 classes the driver imports are stubbed under `tests/groovy/stubs/` (also on the Groovy 2.4 classpath).
 
+`tests/groovy/CheckHarness.groovy` runs the checks and writes one `@@FAIL` JSON line per failure with its kind
+(assertion or exception), which the mutation judge reads; `harness_tests.groovy` tests it.
+`tests/groovy/upgrade_states.json` holds states saved by the released 1.5.3 and 1.7.0 drivers, for the upgrade
+checks. Never edit it by hand: `tests/groovy/make_upgrade_states.sh` records it again from git history.
+
 `tests/groovy/hub_refuses/` holds positive controls: code groovy:4 accepts and the hub's Groovy 2.4
 refuses. `hub_compile.sh` fails unless each is refused with its `// expect:` message. Add one whenever
 the hub compile catches a new construct.
@@ -58,7 +64,9 @@ the hub compile catches a new construct.
 Not in CI (over ten minutes, run it before a release): `tests/mutation/run.sh` breaks one guarded behaviour per mutant
 (bundled reports, plug units, relay in configure, signed power, raw thresholds, migration, health,
 digital/physical, fallback units, firmware re-read, identify, plug settings and RPC judging, LED settings, Wi-Fi setup, trips,
-power factor). The unmutated `base` must pass and every mutant must fail a check; a container or compiler failure is reported apart and fails the run (exit 4, `tests/mutation/judge.py`). Anchors are exact strings; re-anchor a mutant when the code under it changes.
+power factor). The unmutated `base` must pass and every mutant must fail an `expect()`. A mutant that only makes the
+driver throw counts as CRASHED, not killed, and fails the run like a survivor (exit 1): give its test an `expect()` that
+fails first. A container or compiler failure is reported apart (exit 4, `tests/mutation/judge.py`). Anchors are exact strings; re-anchor a mutant when the code under it changes.
 
 ## Branches and PRs
 
@@ -67,6 +75,6 @@ power factor). The unmutated `base` must pass and every mutant must fail a check
   another open PR's branch.
 - Maintainer PRs carry `Closes WOR-<n>` (Linear team WOR) in the body; an outside contribution needs
   no ticket, a clear description is enough.
-- A release bumps `driverVersion()`, the driver's header changelog, and `version`, `dateReleased` and
+- A release bumps `driverVersion()`, the driver's header changelog (the current entry only; add the same entry on top of `CHANGELOG.md`), and `version`, `dateReleased` and
   `releaseNotes` (starting `<version> - `) in `packageManifest.json`. `tests/check_package.py` enforces
   that they agree.

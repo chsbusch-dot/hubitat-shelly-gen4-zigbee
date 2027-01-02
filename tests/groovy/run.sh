@@ -25,7 +25,8 @@ status=0
 docker run --rm -v "$PWD:/w:ro" -w /w groovy:4-alpine sh -c '
     set -e
     mkdir -p /tmp/hclasses
-    groovyc -d /tmp/hclasses $(find tests/groovy/stubs -name "*.groovy") tests/groovy/HubitatDriverStub.groovy
+    groovyc -d /tmp/hclasses $(find tests/groovy/stubs -name "*.groovy") tests/groovy/HubitatDriverStub.groovy tests/groovy/CheckHarness.groovy
+    groovy -cp /tmp/hclasses tests/groovy/harness_tests.groovy
     groovy -cp /tmp/hclasses tests/groovy/driver_tests.groovy
 ' || status=$?
 
